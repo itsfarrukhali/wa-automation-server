@@ -181,6 +181,10 @@ export const whatsappReconnectValidator = [
     .withMessage("A valid Meta access token is required"),
 ];
 
+export const finishWorkspaceValidator = [
+  body("deferWhatsApp").custom((value) => value === true).withMessage("Confirm that WhatsApp will be set up later."),
+];
+
 // ─── Profile Update ───────────────────────────────────────────────────────────
 
 export const profileUpdateValidator = [

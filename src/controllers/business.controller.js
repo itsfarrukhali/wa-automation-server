@@ -106,7 +106,7 @@ export const onboardStep4 = asyncHandler(async (req, res) => {
   return ApiResponseUtil.success(
     res,
     { business, nextStep: 5 },
-    "Engagement settings saved. Last step — connect WhatsApp.",
+    "Workspace details saved. Connect WhatsApp now or set it up later.",
   );
 });
 
@@ -127,6 +127,11 @@ export const onboardStep5 = asyncHandler(async (req, res) => {
     { business },
     "🎉 WhatsApp connected! Your business is ready to automate customer communication.",
   );
+});
+
+export const finishWorkspaceSetup = asyncHandler(async (req, res) => {
+  const business = await BusinessService.finishWorkspaceSetup(req.user.userId);
+  return ApiResponseUtil.success(res, { business }, "Workspace setup complete. You can manage your business now.");
 });
 
 // ─── Profile Updates ───────────────────────────────────────────────────────────

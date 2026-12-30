@@ -133,6 +133,7 @@ const businessSchema = new mongoose.Schema(
       default: 1,
     },
     onboardingCompletedAt: Date,
+    whatsappSetupDeferredAt: Date,
     onboardingComplete: {
       type: Boolean,
       default: false,

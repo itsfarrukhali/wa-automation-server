@@ -100,21 +100,27 @@ export const getMyBusiness = async (userId, selectFields = "") => {
   return getOwnedBusiness(userId, selectFields);
 };
 
+const hasVerifiedWhatsAppConnection = (business) => Boolean(
+  business.whatsappVerified && business.whatsapp?.phoneNumberId && business.whatsapp?.isConnected(),
+);
+
 export const getOnboardingStatus = async (userId) => {
   const business = await getOwnedBusiness(userId);
+  const whatsappConnected = hasVerifiedWhatsAppConnection(business);
 
   const stepLabels = {
     1: "Basic Info",
     2: "Location",
     3: "Working Hours",
     4: "Engagement Settings",
-    5: "WhatsApp Connection",
+    5: "WhatsApp (optional)",
   };
 
   const steps = [1, 2, 3, 4, 5].map((n) => ({
     step: n,
     label: stepLabels[n],
-    completed: n <= business.onboardingStep,
+    completed: n === 5 ? whatsappConnected : n <= business.onboardingStep,
+    optional: n === 5,
     current:
       !business.onboardingComplete && n === Math.min(business.onboardingStep + 1, 5),
   }));
@@ -125,6 +131,8 @@ export const getOnboardingStatus = async (userId) => {
 
   return {
     onboardingComplete: business.onboardingComplete,
+    whatsappConnected,
+    whatsappDeferred: Boolean(business.whatsappSetupDeferredAt) && !whatsappConnected,
     currentStep,
     steps,
     businessId: business._id,
@@ -245,6 +253,19 @@ export const completeStep4Engagement = async (userId, data) => {
   return business;
 };
 
+export const finishWorkspaceSetup = async (userId) => {
+  const business = await getOwnedBusiness(userId);
+  assertStepOrder(business.onboardingStep, 5);
+  if (business.onboardingComplete) return business;
+  // Workspace access does not assert or create a WhatsApp connection.
+  business.onboardingComplete = true;
+  business.onboardingCompletedAt ||= new Date();
+  if (hasVerifiedWhatsAppConnection(business)) advanceOnboardingStep(business, 5);
+  else business.whatsappSetupDeferredAt ||= new Date();
+  await business.save();
+  return business;
+};
+
 export const completeStep5WhatsApp = async (userId, data) => {
   const business = await getOwnedBusiness(userId);
   assertStepOrder(business.onboardingStep, 5);
@@ -335,6 +356,8 @@ export const reconnectWhatsApp = async (userId, data) => {
   business.whatsapp.connectionError = undefined;
   business.whatsapp.lastConnectedAt = new Date();
   business.whatsappVerified = true;
+  business.whatsappSetupDeferredAt = undefined;
+  if (business.onboardingComplete && business.onboardingStep >= 4) advanceOnboardingStep(business, 5);
   business.markModified("whatsapp");
   await business.save();
   return business;
@@ -625,7 +648,7 @@ export const getDashboardStats = async (userId) => {
       type: business.type,
       isOpenNow: business.isOpenNow(),
       onboardingComplete: business.onboardingComplete,
-      whatsappConnected: business.whatsapp?.connectionStatus === "connected",
+      whatsappConnected: hasVerifiedWhatsAppConnection(business),
     },
     plan: {
       current: business.plan.currentPlan,

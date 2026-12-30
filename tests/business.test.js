@@ -16,6 +16,9 @@
  */
 
 import assert from "node:assert/strict";
+import request from "supertest";
+import app from "../app.js";
+import { resolveWhatsAppMessagingCredentials, resolveWhatsAppManagementCredentials } from "../src/services/whatsappCredentials.service.js";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 
@@ -629,6 +632,110 @@ describe("BusinessService.completeStep4Engagement", () => {
 // ══════════════════════════════════════════════════════════════════════════════
 // 7. Onboarding Step 5 — WhatsApp
 // ══════════════════════════════════════════════════════════════════════════════
+
+describe("Optional WhatsApp workspace setup", () => {
+  it("does not allow finishing before the workspace steps are complete", async () => {
+    const { user, business } = await seedUserAndBusiness({ onboardingStep: 3 });
+    await assert.rejects(BusinessService.finishWorkspaceSetup(user._id.toString()), (err) => err.statusCode === 422);
+    assert.equal((await Business.findById(business._id)).onboardingComplete, false);
+  });
+
+  it("finishes workspace setup without connecting WhatsApp or calling Meta", async () => {
+    const { user } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; throw new Error("No provider call expected"); };
+    try {
+      const saved = await BusinessService.finishWorkspaceSetup(user._id.toString());
+      assert.equal(saved.onboardingComplete, true);
+      assert.equal(saved.onboardingStep, 4);
+      assert.ok(saved.onboardingCompletedAt instanceof Date);
+      assert.ok(saved.whatsappSetupDeferredAt instanceof Date);
+      assert.equal(saved.whatsappVerified, false);
+      assert.equal(saved.whatsapp.connectionStatus, "disconnected");
+      assert.equal(calls, 0);
+    } finally { globalThis.fetch = original; }
+  });
+
+  it("reports an optional unfinished connection separately from completed workspace setup", async () => {
+    const { user } = await seedUserAndBusiness({ onboardingStep: 4 });
+    await BusinessService.finishWorkspaceSetup(user._id.toString());
+    const status = await BusinessService.getOnboardingStatus(user._id.toString());
+    assert.equal(status.onboardingComplete, true);
+    assert.equal(status.whatsappConnected, false);
+    assert.equal(status.whatsappDeferred, true);
+    assert.equal(status.steps.find((step) => step.step === 5).optional, true);
+    assert.equal(status.steps.find((step) => step.step === 5).completed, false);
+  });
+
+  it("keeps messaging and management credentials unavailable after deferral", async () => {
+    const { user } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const saved = await BusinessService.finishWorkspaceSetup(user._id.toString());
+    assert.throws(() => resolveWhatsAppMessagingCredentials(saved), /no usable WhatsApp token/);
+    assert.throws(() => resolveWhatsAppManagementCredentials(saved), /no usable WhatsApp token/);
+  });
+
+  it("repeated completion preserves original completion/defer timestamps", async () => {
+    const { user } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const first = await BusinessService.finishWorkspaceSetup(user._id.toString());
+    const second = await BusinessService.finishWorkspaceSetup(user._id.toString());
+    assert.equal(+first.onboardingCompletedAt, +second.onboardingCompletedAt);
+    assert.equal(+first.whatsappSetupDeferredAt, +second.whatsappSetupDeferredAt);
+  });
+
+  it("retains already verified connections and marks their optional step complete", async () => {
+    const { user, business } = await seedUserAndBusiness({ onboardingStep: 4 });
+    business.whatsappVerified = true;
+    business.whatsapp.phoneNumberId = "phone-connected";
+    business.whatsapp.connectionStatus = "connected";
+    await business.save();
+    const saved = await BusinessService.finishWorkspaceSetup(user._id.toString());
+    assert.equal(saved.onboardingStep, 5);
+    assert.equal(saved.whatsappSetupDeferredAt, undefined);
+    const status = await BusinessService.getOnboardingStatus(user._id.toString());
+    assert.equal(status.whatsappConnected, true);
+    assert.equal(status.steps.find((step) => step.step === 5).completed, true);
+  });
+
+  it("can verify a real connection later without resetting workspace completion", async () => {
+    const { user } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const first = await BusinessService.finishWorkspaceSetup(user._id.toString());
+    const original = globalThis.fetch;
+    const replies = [{ id: "phone-later", display_phone_number: "+923000000001" }, { data: [{ id: "phone-later" }] }, { success: true }];
+    globalThis.fetch = async () => ({ ok: true, json: async () => replies.shift() });
+    try {
+      const saved = await BusinessService.reconnectWhatsApp(user._id.toString(), { phoneNumberId: "phone-later", wabaId: "waba-later", accessToken: "synthetic-test-token" });
+      assert.equal(saved.whatsappVerified, true);
+      assert.equal(saved.onboardingStep, 5);
+      assert.equal(saved.whatsappSetupDeferredAt, undefined);
+      assert.equal(+saved.onboardingCompletedAt, +first.onboardingCompletedAt);
+      assert.equal(replies.length, 0);
+    } finally { globalThis.fetch = original; }
+  });
+
+  it("requires the explicit defer command at the owner HTTP endpoint", async () => {
+    const { user, business } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const result = await request(app).post("/api/v1/business/onboarding/finish").set("Authorization", `Bearer ${user.generateAuthToken()}`).send({});
+    assert.equal(result.status, 422);
+    assert.equal((await Business.findById(business._id)).onboardingComplete, false);
+  });
+
+  it("does not permit staff to finish the owner's setup", async () => {
+    const { business } = await seedUserAndBusiness({ onboardingStep: 4 });
+    const staff = await User.create({ name: "QA Staff", email: "finish-staff@example.com", username: "finishstaff", password: "Password123!", role: "staff", businessId: business._id, isEmailVerified: true, consentToDataProcessing: true });
+    const result = await request(app).post("/api/v1/business/onboarding/finish").set("Authorization", `Bearer ${staff.generateAuthToken()}`).send({ deferWhatsApp: true });
+    assert.equal(result.status, 403);
+  });
+
+  it("ignores a foreign business ID and completes only the authenticated owner's workspace", async () => {
+    const first = await seedUserAndBusiness({ onboardingStep: 4 });
+    const second = await seedUserAndBusiness({ onboardingStep: 4, email: "other-owner@example.com", username: "otherowner" });
+    const result = await request(app).post("/api/v1/business/onboarding/finish").set("Authorization", `Bearer ${first.user.generateAuthToken()}`).send({ deferWhatsApp: true, businessId: second.business._id.toString() });
+    assert.equal(result.status, 200);
+    assert.equal((await Business.findById(first.business._id)).onboardingComplete, true);
+    assert.equal((await Business.findById(second.business._id)).onboardingComplete, false);
+  });
+});
 
 describe("BusinessService.completeStep5WhatsApp", () => {
   it("verifies number and WABA with Meta before completing onboarding", async () => {

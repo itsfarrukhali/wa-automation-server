@@ -10,6 +10,7 @@ import {
   onboardStep3,
   onboardStep4,
   onboardStep5,
+  finishWorkspaceSetup,
   updateProfile,
   updateSettings,
   reconnectWhatsApp,
@@ -26,6 +27,7 @@ import {
   step3Validator,
   step4Validator,
   step5Validator,
+  finishWorkspaceValidator,
   profileUpdateValidator,
   settingsValidator,
   whatsappReconnectValidator,
@@ -60,6 +62,7 @@ router.get("/whatsapp/status", requireOwner, getWhatsAppConnectionStatus);
 // ── Onboarding ────────────────────────────────────────────────────────────────
 
 router.get("/onboarding/status", getOnboardingStatus);
+router.post("/onboarding/finish", requireOwner, finishWorkspaceValidator, validate, finishWorkspaceSetup);
 
 router.patch(
   "/onboarding/step-1",
