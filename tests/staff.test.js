@@ -88,6 +88,45 @@ beforeEach(async () => {
 });
 
 describe("StaffService", () => {
+  it("initializes a new business with free quotas and usage without activating paid billing", async () => {
+    const { owner } = await seedContext();
+    const business = await Business.create({ name: "New Free Salon", type: "salon", ownerId: owner._id });
+    assert.equal(business.plan.currentPlan, "free");
+    assert.equal(business.plan.limits.staffAccounts, 1);
+    assert.equal(business.plan.limits.monthlyMessages, 500);
+    assert.equal(business.plan.limits.customers, 100);
+    assert.equal(business.plan.usage.activeStaffCount, 0);
+    assert.equal(business.plan.usage.messagesThisMonth, 0);
+    assert.equal(business.plan.paymentStatus, "never_paid");
+    assert.equal(business.plan.isTrial, true);
+    assert.equal(business.plan.expiresAt, null);
+  });
+
+  it("loads missing legacy limits and enforces the free staff quota without a plan upgrade", async () => {
+    const { owner, business } = await seedContext();
+    await Business.collection.updateOne({ _id: business._id }, {
+      $set: { "plan.currentPlan": "free" }, $unset: { "plan.limits": "", "plan.usage": "" },
+    });
+    const before = await StaffService.listStaff(owner._id.toString());
+    assert.equal(before.usage.staffLimit, 1);
+    await StaffService.createStaff(owner._id.toString(), staffPayload());
+    await assert.rejects(StaffService.createStaff(owner._id.toString(), staffPayload({ email: "second@test.com", username: "secondstaff" })), /Staff account limit reached/);
+    const reloaded = await Business.findById(business._id);
+    assert.equal(reloaded.plan.currentPlan, "free");
+    assert.equal(reloaded.plan.paymentStatus, "never_paid");
+    assert.equal(reloaded.plan.usage.activeStaffCount, 1);
+  });
+
+  it("preserves explicit zero limits and existing paid/trial metadata", async () => {
+    const { owner, business } = await seedContext({ staffLimit: 0 });
+    const reloaded = await Business.findById(business._id);
+    assert.equal(reloaded.plan.currentPlan, "starter");
+    assert.equal(reloaded.plan.limits.staffAccounts, 0);
+    assert.equal(reloaded.plan.isTrial, business.plan.isTrial);
+    assert.equal(reloaded.plan.paymentStatus, business.plan.paymentStatus);
+    await assert.rejects(StaffService.createStaff(owner._id.toString(), staffPayload()), /Staff account limit reached/);
+  });
+
   it("creates staff, links business, and updates active staff usage", async () => {
     const { owner, business } = await seedContext();
 

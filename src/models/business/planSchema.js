@@ -1,5 +1,12 @@
 import mongoose from "mongoose";
 
+const planLimits = {
+  free: { monthlyMessages: 500, staffAccounts: 1, customers: 100, templates: 3, campaigns: 1, automationRules: 2, reportsHistory: 30 },
+  starter: { monthlyMessages: 2000, staffAccounts: 3, customers: 500, templates: 3, campaigns: 1, automationRules: 2, reportsHistory: 30 },
+  growth: { monthlyMessages: 10000, staffAccounts: 10, customers: 2000, templates: 10, campaigns: 5, automationRules: 10, reportsHistory: 180 },
+  enterprise: { monthlyMessages: 50000, staffAccounts: -1, customers: -1, templates: -1, campaigns: -1, automationRules: -1, reportsHistory: 365 },
+};
+
 const planLimitsSchema = new mongoose.Schema(
   {
     monthlyMessages: {
@@ -99,8 +106,11 @@ const planSchema = new mongoose.Schema(
     amount: Number,
     currency: { type: String, default: "PKR" },
 
-    limits: planLimitsSchema,
-    usage: planUsageSchema,
+    limits: {
+      type: planLimitsSchema,
+      default: function () { return { ...planLimits[this.currentPlan || "free"] }; },
+    },
+    usage: { type: planUsageSchema, default: () => ({}) },
   },
   { _id: false },
 );
@@ -128,47 +138,8 @@ planSchema.methods.resetMonthlyUsage = function () {
 };
 
 planSchema.methods.upgradeTo = function (newPlan) {
-  const plans = {
-    free: {
-      monthlyMessages: 500,
-      staffAccounts: 1,
-      customers: 100,
-      templates: 3,
-      campaigns: 1,
-      automationRules: 2,
-      reportsHistory: 30,
-    },
-    starter: {
-      monthlyMessages: 2000,
-      staffAccounts: 3,
-      customers: 500,
-      templates: 3,
-      campaigns: 1,
-      automationRules: 2,
-      reportsHistory: 30,
-    },
-    growth: {
-      monthlyMessages: 10000,
-      staffAccounts: 10,
-      customers: 2000,
-      templates: 10,
-      campaigns: 5,
-      automationRules: 10,
-      reportsHistory: 180,
-    },
-    enterprise: {
-      monthlyMessages: 50000,
-      staffAccounts: -1,
-      customers: -1,
-      templates: -1,
-      campaigns: -1,
-      automationRules: -1,
-      reportsHistory: 365,
-    },
-  };
-
   this.currentPlan = newPlan;
-  this.limits = plans[newPlan];
+  this.limits = { ...planLimits[newPlan] };
   this.startedAt = new Date();
   this.expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
   this.paymentStatus = "active";
