@@ -16,6 +16,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: node --check scripts/smoke-staging-isolation.js
       - run: npm test
       - name: Install verified MongoDB recovery tools
         run: |
