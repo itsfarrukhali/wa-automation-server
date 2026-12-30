@@ -9,8 +9,8 @@ This is the working checklist for both repositories. A controlled pilot can use 
 - [x] Ignore backend `.env` variants while retaining the tracked example. Both repositories track `.env.example`.
 - [x] Pass the complete local backend suite against disposable MongoDB instances. The final run passed all 379 tests across 19 suites. Auth email uses a stub, and the customer suite waits for the unique phone index.
 - [x] Pass the local frontend TypeScript check and Webpack production build. Lint completed with two warnings and zero errors.
-- [ ] Verify the backend workflow on a clean Node 22 runner. Local Windows tests can now run with a complete cached MongoDB binary. The initial `spawn EFTYPE` came from a truncated extraction.
-- [ ] Verify a clean production build on the deployment runner. Local Webpack build passed. Local Turbopack failed while creating a Windows junction for a Sentry dependency.
+- [x] Verify the backend workflow on a clean Node 22 runner. GitHub Actions passed fresh `npm ci` and all 383 tests across 20 suites for code commit `2c68dae`. This includes four smoke-runner regressions. See [Backend QA](https://github.com/itsfarrukhali/wa-automation-server/actions/runs/52735630291). Local Windows tests can use the complete cached MongoDB binary; the earlier `spawn EFTYPE` came from a truncated extraction.
+- [x] Verify a clean production build on the deployment runner. GitHub Actions passed fresh `npm ci`, lint (zero errors, two existing warnings), and the standard Turbopack production build with all 33 pages for frontend commit `9e9392d`. See [Frontend QA](https://github.com/itsfarrukhali/wa-automation-client/actions/runs/52734880382). Vercel also completed its Preview deployment for that commit.
 - [ ] Smoke-test the release candidate against staging: owner registration, email verification, login/refresh/logout, onboarding, owner versus staff access, and isolation across two businesses. Include browser reloads and expired sessions.
 - [ ] Connect a staging WhatsApp number and verify inbound text, regular replies, approved templates, delivery/read/failed receipts and opt-out. Confirm mobile and desktop updates, duplicate receipt handling, and event recovery after a backend restart.
 - [ ] Validate staging deploy configuration and operations. Confirm API origin, CORS, webhook signature enforcement, Redis, readiness and monitoring. The checked-in Render blueprint specifies Starter; the project currently uses Free by user choice. Verify cold start and scheduler behaviour on the configured hosting before relying on time-sensitive sends. Exercise Mongo backup and restore against a disposable target.
@@ -33,6 +33,16 @@ This is the working checklist for both repositories. A controlled pilot can use 
 ## Release verification
 
 Both repositories now have a Node 22 QA workflow. Backend QA runs all test files in separate processes. Frontend QA runs lint and the production build. Review both workflow results for the commits selected for staging.
+
+### Verified release candidate, 2026-12-30
+
+Both repositories have the pushed `release/node22-qa` branch. Backend code `2c68dae` and frontend code `9e9392d` passed the clean Node 22 GitHub checks linked above. Local isolated tooling used the official SHA-256-verified Node 22.24.0 runtime. Redundant Windows clean-copy attempts were stopped after the authoritative Linux CI results: the local backend install was waiting for a MongoDB postinstall download, and the local frontend build had not completed. These incomplete attempts are not counted as passing checks.
+
+The existing production-smoke workflow had failed before making requests because it imported `dotenv` without installing dependencies. It now runs `npm ci --omit=dev` first. The new manual staging-smoke workflow reads explicit staging URLs and a dedicated account from the GitHub `staging` environment. Its `--staging` mode fails on missing configuration, production targets, or a public-only request. Authenticated smoke now checks refresh-cookie rotation and logout cookie expiry as well as login and read endpoints. Synthetic tests exercise this lifecycle without accessing hosted databases or sending messages.
+
+Vercel built [the frontend Preview](https://wa-automation-client-e0w509swn-farrukh-alis-projects.vercel.app), but a direct request to its API returned HTTP 302 to Vercel SSO. It has not passed application smoke tests. No separate backend staging target, deployment credential, staging account, or isolated staging storage has been confirmed. Render access is not connected in this session; a connection option was provided. No production deployment or data mutation was performed.
+
+The user requested no browser automation. Browser acceptance remains manual; use [STAGING_MANUAL_QA.md](./STAGING_MANUAL_QA.md) for exact pages, inputs and expected outcomes. Do not mark staging acceptance complete until the deployment configuration, authenticated API checks, and the owner's browser results are recorded.
 
 Run `npm test` in the backend. The default runner uses disposable local MongoDB processes. If a Windows cache extraction is truncated, extract a clean copy from the MongoDB distribution and set `MONGOMS_SYSTEM_BINARY` to that executable. The optional `ZARIO_TEST_MONGODB_URI` fallback is for a dedicated test host. It generates a separate database per suite and drops that database on teardown. Use a test account restricted to a non-production environment.
 
