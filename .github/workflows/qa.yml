@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -17,3 +17,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Install verified MongoDB recovery tools
+        run: |
+          curl --fail --location --retry 3 https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2404-x86_64-100.20.1.tgz --output "$RUNNER_TEMP/mongodb-tools.tgz"
+          printf '%s  %s\n' '20f43dcaa37f5a4841ac5a91da685a488a5ebbd81113c018e25a6b544cc350ea' "$RUNNER_TEMP/mongodb-tools.tgz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/mongodb-tools"
+          tar -xzf "$RUNNER_TEMP/mongodb-tools.tgz" -C "$RUNNER_TEMP/mongodb-tools" --strip-components=1
+          echo "$RUNNER_TEMP/mongodb-tools/bin" >> "$GITHUB_PATH"
+      - name: Verify recovery against disposable local databases
+        run: npm run test:backup-restore
