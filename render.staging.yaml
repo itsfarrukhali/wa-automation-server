@@ -1,0 +1,99 @@
+# Separate staging resources. No production credentials or datastores are reused.
+services:
+  - type: keyvalue
+    name: zario-staging-redis
+    region: virginia
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: off
+
+  - type: web
+    name: zario-staging-api
+    runtime: node
+    region: virginia
+    plan: free
+    repo: https://github.com/itsfarrukhali/wa-automation-server
+    branch: release/node22-qa
+    autoDeployTrigger: off
+    buildCommand: npm ci --omit=dev --no-audit --no-fund
+    startCommand: npm start
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: WHATSAPP_ENCRYPTION_KEY
+        generateValue: true
+      - key: WEBHOOK_VERIFY_TOKEN
+        generateValue: true
+      - key: WEBHOOK_SIGNATURE_REQUIRED
+        value: "true"
+      - key: ALLOW_LOCAL_ORIGINS
+        value: "false"
+      - key: CLIENT_URL
+        fromService:
+          type: web
+          name: zario-staging-web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: zario-staging-redis
+          property: connectionString
+      - key: REDIS_KEY_PREFIX
+        value: zario-staging
+      - key: RATE_LIMIT_FAIL_OPEN
+        value: "false"
+      # Enable only after test recipients and notifications are configured.
+      - key: ENABLE_SCHEDULER_WORKER
+        value: "false"
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: SENTRY_ENVIRONMENT
+        value: staging
+
+  - type: web
+    name: zario-staging-web
+    runtime: node
+    region: virginia
+    plan: free
+    repo: https://github.com/itsfarrukhali/wa-automation-client
+    branch: release/node22-qa
+    autoDeployTrigger: off
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
+    startCommand: npx next start --hostname 0.0.0.0 --port $PORT
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: BACKEND_API_ORIGIN
+        fromService:
+          type: web
+          name: zario-staging-api
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_API_BASE_URL
+        value: /api/v1
+      - key: SENTRY_ENVIRONMENT
+        value: staging
+      - key: NEXT_PUBLIC_SENTRY_ENVIRONMENT
+        value: staging
