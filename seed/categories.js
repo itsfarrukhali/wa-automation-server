@@ -11,11 +11,17 @@ const defaultCategories = [
 ];
 
 export const seedCategories = async () => {
-  for (const cat of defaultCategories) {
+  await Category.init();
+  for (const name of Category.schema.path("name").enumValues) {
+    const cat = defaultCategories.find((entry) => entry.name === name) ?? {
+      name,
+      displayName: name.split("_").map((word) => word[0].toUpperCase() + word.slice(1)).join(" "),
+    };
+    const now = new Date();
     await Category.findOneAndUpdate(
       { name: cat.name },
-      { $set: { isActive: true, ...cat } },
-      { upsert: true, new: true },
+      { $setOnInsert: { isActive: true, ...cat, createdAt: now, updatedAt: now } },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true, timestamps: false },
     );
   }
   console.log("✅ Categories seeded");

@@ -15,6 +15,7 @@ const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const outputDir = path.join(backupRoot, `mongo-${timestamp}`);
 
 const args = ["--uri", mongoUri, "--out", outputDir];
+if (process.env.MONGODB_DB_NAME) args.push("--db", process.env.MONGODB_DB_NAME);
 
 console.log(`[backup] Starting MongoDB backup to ${outputDir}`);
 

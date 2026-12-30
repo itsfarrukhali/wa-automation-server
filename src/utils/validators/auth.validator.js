@@ -87,7 +87,12 @@ export const registerValidator = [
     .notEmpty()
     .withMessage("Business type is required")
     .custom(async (val) => {
-      const category = await Category.findOne({ name: val, isActive: true });
+      let category;
+      try {
+        category = await Category.findOne({ name: val, isActive: true });
+      } catch {
+        throw new Error("Business types are temporarily unavailable. Please try again later.");
+      }
       if (!category) {
         throw new Error("Invalid business type");
       }

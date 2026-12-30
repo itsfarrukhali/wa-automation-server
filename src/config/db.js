@@ -3,7 +3,10 @@ import { env } from "../lib/env.js";
 
 const connectToDB = async () => {
   try {
-    const conn = await mongoose.connect(env.MONGODB_URI);
+    const conn = await mongoose.connect(
+      env.MONGODB_URI,
+      env.MONGODB_DB_NAME ? { dbName: env.MONGODB_DB_NAME } : {},
+    );
     console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
     // Handle connection events
     mongoose.connection.on("error", (err) => {
@@ -12,9 +15,10 @@ const connectToDB = async () => {
     mongoose.connection.on("disconnected", () => {
       console.warn("⚠️ MongoDB disconnected");
     });
+    return conn;
   } catch (error) {
     console.error(`❌ Error: ${error.message}`);
-    process.exit(1);
+    throw error;
   }
 };
 

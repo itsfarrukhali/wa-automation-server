@@ -20,7 +20,7 @@ const DEFAULT_PLAN_LIMITS = {
 };
 
 const main = async () => {
-  await mongoose.connect(uri);
+  await mongoose.connect(uri, process.env.MONGODB_DB_NAME ? { dbName: process.env.MONGODB_DB_NAME } : {});
 
   const nullCleanup = await MessageLog.updateMany(
     { waMessageId: null },

@@ -235,12 +235,14 @@ const citiesData = [
 
 export const seedCities = async () => {
   console.log("🌱 Seeding cities with postal codes and areas...");
+  await City.init();
 
   for (const city of citiesData) {
+    const now = new Date();
     await City.findOneAndUpdate(
       { name: city.name },
       {
-        $set: {
+        $setOnInsert: {
           province: city.province,
           postalCodes: city.postalCodes,
           popularAreas: city.popularAreas.map((area) => ({
@@ -249,9 +251,11 @@ export const seedCities = async () => {
           })),
           isActive: true,
           serviceAvailable: true,
+          createdAt: now,
+          updatedAt: now,
         },
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true, timestamps: false },
     );
   }
 

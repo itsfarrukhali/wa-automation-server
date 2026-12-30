@@ -9,12 +9,14 @@ import {
 import { closeRedis } from "./src/lib/redis.js";
 import { closeRealtimeBridge } from "./src/services/realtime.service.js";
 import * as Sentry from "@sentry/node";
+import { ensureReferenceData } from "./src/services/referenceData.service.js";
 
 const PORT = env.PORT;
 
 const startServer = async () => {
   try {
     await connectToDB();
+    await ensureReferenceData();
 
     const server = http.createServer(app);
 

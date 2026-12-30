@@ -19,6 +19,7 @@ export const env = {
 
   // Database
   MONGODB_URI: required("MONGODB_URI"),
+  MONGODB_DB_NAME: optional("MONGODB_DB_NAME"),
 
   // JWT
   JWT_ACCESS_SECRET: required("JWT_ACCESS_SECRET"),

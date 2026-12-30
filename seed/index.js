@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { env } from "../src/lib/env.js";
 import { seedSuperAdmin } from "./seedSuperAdmin.js";
+import { ensureReferenceData } from "../src/services/referenceData.service.js";
 
 const runSeeds = async () => {
   try {
@@ -8,8 +9,9 @@ const runSeeds = async () => {
 
     // Connect to MongoDB
     console.log("🔌 Connecting to MongoDB...");
-    await mongoose.connect(env.MONGODB_URI);
+    await mongoose.connect(env.MONGODB_URI, env.MONGODB_DB_NAME ? { dbName: env.MONGODB_DB_NAME } : {});
     console.log("✅ MongoDB Connected\n");
+    await ensureReferenceData();
 
     // Run seeders in sequence
     console.log("=".repeat(50));

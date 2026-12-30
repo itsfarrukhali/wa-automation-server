@@ -23,6 +23,13 @@ if (!fs.existsSync(resolvedBackupPath)) {
 }
 
 const args = ["--uri", mongoUri];
+if (process.env.MONGODB_DB_NAME) {
+  if (!/^[A-Za-z0-9_-]{1,63}$/.test(process.env.MONGODB_DB_NAME)) {
+    console.error("MONGODB_DB_NAME must be a database name without namespace wildcards.");
+    process.exit(1);
+  }
+  args.push("--nsInclude", `${process.env.MONGODB_DB_NAME}.*`);
+}
 if (drop) args.push("--drop");
 args.push(resolvedBackupPath);
 

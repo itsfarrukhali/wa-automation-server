@@ -41,7 +41,7 @@ const run = async () => {
     setEnvValue("SUPERADMIN_PASSWORD", password);
   }
 
-  await mongoose.connect(mongoUri);
+  await mongoose.connect(mongoUri, process.env.MONGODB_DB_NAME ? { dbName: process.env.MONGODB_DB_NAME } : {});
 
   // The User model imports centralized app config. Password reset itself does
   // not use these integrations, so provide non-secret local placeholders when
