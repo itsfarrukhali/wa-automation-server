@@ -84,18 +84,18 @@ describe("Staging smoke runner", () => {
       if (req.url.startsWith("/api/v1/admin/users")) return json(403, { success: false });
       if (req.url.startsWith("/api/")) return json(404, { success: false });
       res.writeHead(200, { "content-type": "text/html" });
-      res.end('<html>Zario Login Privacy Data Deletion<script src="/_next/static/qa.js"></script></html>');
+      res.end('<html>Zario Login Verify your email Confirm email Privacy Data Deletion<script src="/_next/static/qa.js"></script></html>');
     });
     await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
     try {
       const origin = `http://127.0.0.1:${server.address().port}`;
       const result = await run({ SMOKE_FRONTEND_URL: origin, SMOKE_BACKEND_URL: origin });
-      assert.match(result.stdout, /20 passed, 0 failed, 0 skipped/);
+      assert.match(result.stdout, /22 passed, 0 failed, 0 skipped/);
       assert.equal(calls.filter((call) => call.path === "/api/v1/auth/refresh").length, 2);
       assert.equal(calls.at(-1).cookie, undefined);
       calls.length = 0;
       const application = await run({ SMOKE_FRONTEND_URL: origin, SMOKE_BACKEND_URL: origin }, ["--staging", "--app-only"]);
-      assert.match(application.stdout, /24 passed, 0 failed, 2 skipped/);
+      assert.match(application.stdout, /26 passed, 0 failed, 2 skipped/);
       assert.equal(calls.some((call) => call.path.includes("whatsapp")), false);
     } finally {
       await new Promise((resolveClose) => server.close(resolveClose));

@@ -136,6 +136,8 @@ const checkFrontendAssets = async () => {
 const publicChecks = async () => {
   await runCheck("Frontend homepage", () => checkFrontendPage("/", "Zario"));
   await runCheck("Frontend login", () => checkFrontendPage("/login", "Login"));
+  await runCheck("Verification landing", () => checkFrontendPage("/verify-email", "Verify your email"));
+  await runCheck("Verification email link", () => checkFrontendPage("/verify-email?token=synthetic-smoke-token", "Confirm email"));
   await runCheck("Privacy policy", () => checkFrontendPage("/privacy", "Privacy"));
   await runCheck("Data deletion", () =>
     checkFrontendPage("/data-deletion", "Data Deletion"),
