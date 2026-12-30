@@ -24,6 +24,9 @@ import request from "supertest";
 import mongoose from "mongoose";
 import nodemailer from "nodemailer";
 import sinon from "sinon";
+import jwt from "jsonwebtoken";
+import User from "../src/models/user.model.js";
+import { env } from "../src/lib/env.js";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import Category from "../src/models/common/categorySchema.js";
 
@@ -897,5 +900,71 @@ describe("tokenVersion invalidation", () => {
     expect(res1.status).to.equal(401);
     expect(res2.status).to.equal(401);
     expect(res1.body.message).to.include("invalidated");
+  });
+});
+
+describe("session expiry and credential lifecycle", () => {
+  it("rejects a genuinely expired access token but restores the identity using the valid refresh cookie", async () => {
+    const { accessToken, cookieHeader } = await registerAndLogin();
+    const { exp, iat, ...claims } = jwt.decode(accessToken);
+    const expired = jwt.sign(claims, env.JWT_ACCESS_SECRET, { expiresIn: -1 });
+    const denied = await request(app).get(`${BASE}/me`).set("Authorization", `Bearer ${expired}`);
+    expect(denied.status).to.equal(401);
+    expect(denied.body.message).to.include("expired");
+    const restored = await request(app).post(`${BASE}/refresh`).set("Cookie", cookieHeader);
+    expect(restored.status).to.equal(200);
+    const me = await request(app).get(`${BASE}/me`).set("Authorization", `Bearer ${restored.body.data.accessToken}`);
+    expect(me.status).to.equal(200);
+    expect(me.body.data.user.id).to.equal(claims.userId);
+  });
+
+  it("rejects a genuinely expired refresh JWT", async () => {
+    const { cookieHeader } = await registerAndLogin();
+    const raw = cookieHeader.find((value) => value.startsWith("refreshToken=")).split(";", 1)[0].slice("refreshToken=".length);
+    const { exp, iat, ...claims } = jwt.decode(raw);
+    const expired = jwt.sign(claims, env.JWT_REFRESH_SECRET, { expiresIn: -1 });
+    const res = await request(app).post(`${BASE}/refresh`).set("Cookie", `refreshToken=${expired}`);
+    expect(res.status).to.equal(401);
+    expect(res.body.message).to.include("expired");
+  });
+
+  it("rejects a stored session after its database expiry", async () => {
+    const { user, cookieHeader } = await registerAndLogin();
+    await User.updateOne({ _id: user.id }, { $set: { "refreshTokens.$[].expiresAt": new Date(Date.now() - 60_000) } });
+    const res = await request(app).post(`${BASE}/refresh`).set("Cookie", cookieHeader);
+    expect(res.status).to.equal(401);
+  });
+
+  it("password change revokes both previous access and refresh sessions", async () => {
+    const { accessToken, cookieHeader } = await registerAndLogin();
+    const changed = await request(app).post(`${BASE}/change-password`)
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send({ currentPassword: validUser.password, newPassword: "NewPass5678!", confirmPassword: "NewPass5678!" });
+    expect(changed.status).to.equal(200);
+    expect((await request(app).get(`${BASE}/me`).set("Authorization", `Bearer ${accessToken}`)).status).to.equal(401);
+    expect((await request(app).post(`${BASE}/refresh`).set("Cookie", cookieHeader)).status).to.equal(401);
+  });
+
+  it("password reset revokes both previous access and refresh sessions", async () => {
+    const { accessToken, cookieHeader } = await registerAndLogin();
+    const forgot = await request(app).post(`${BASE}/forgot-password`).send({ email: validUser.email });
+    const reset = await request(app).post(`${BASE}/reset-password`).send({
+      token: forgot.body.data._devResetToken, password: "ResetPass5678!", confirmPassword: "ResetPass5678!",
+    });
+    expect(reset.status).to.equal(200);
+    expect((await request(app).get(`${BASE}/me`).set("Authorization", `Bearer ${accessToken}`)).status).to.equal(401);
+    expect((await request(app).post(`${BASE}/refresh`).set("Cookie", cookieHeader)).status).to.equal(401);
+  });
+
+  it("session listing excludes credentials and drops a logged-out device", async () => {
+    const { accessToken, cookieHeader } = await registerAndLogin();
+    const before = await request(app).get(`${BASE}/sessions`).set("Authorization", `Bearer ${accessToken}`);
+    for (const entry of before.body.data.sessions) {
+      expect(entry).not.to.have.any.keys("tokenHash", "refreshToken", "password");
+    }
+    await request(app).post(`${BASE}/logout`).set("Cookie", cookieHeader);
+    const after = await request(app).get(`${BASE}/sessions`).set("Authorization", `Bearer ${accessToken}`);
+    expect(after.status).to.equal(200);
+    expect(after.body.data.count).to.equal(before.body.data.count - 1);
   });
 });

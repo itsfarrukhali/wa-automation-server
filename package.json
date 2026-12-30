@@ -19,6 +19,7 @@
     "validate:prod-env": "node scripts/validate-production-env.js",
     "smoke:prod": "node scripts/smoke-production.js",
     "smoke:staging:isolation": "node --env-file=.env.staging scripts/smoke-staging-isolation.js",
+    "smoke:staging:sessions": "node --env-file=.env.staging scripts/smoke-staging-sessions.js",
     "dev": "nodemon --legacy-watch server.js",
     "test": "node scripts/run-tests.js",
     "test:backup-restore": "node scripts/verify-backup-restore.js"
