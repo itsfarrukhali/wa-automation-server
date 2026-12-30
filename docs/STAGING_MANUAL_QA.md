@@ -2,6 +2,14 @@
 
 Use the confirmed staging frontend URL, not the production app. Browser checks are performed by the project owner. Record the release commit, browser, time, result and a screenshot/error for each failure. An automatic Vercel preview is not proof of an isolated staging backend: its API origin must be checked first.
 
+## Current Render setup step
+
+The isolated staging Blueprint has been planned and validated in the confirmed **Build with Farrukh** workspace. Open [the staging sync](https://dashboard.render.com/blueprint/exs-dcqjms942hec73bv6410/sync/exe-dcqjmsp42hec73bv65k0). It proposes only new Free resources: `zario-staging-api-el8p`, `zario-staging-web-el8p`, and `zario-staging-redis-el8p`. Production services are outside this Blueprint.
+
+Supply `MONGODB_URI` for the restricted staging database user, `GMAIL_USER` for the staging email sender, and `GMAIL_APP_PASSWORD` for that sender in the Render Dashboard. Do not paste credentials into chat. If the sync screen does not provide secret inputs, approve/apply the planned sync, then open **zario-staging-api-el8p → Environment → Edit**, add the three keys, and **Save, rebuild, and deploy**. Initial backend deployment can fail until these required values exist. Confirm the MongoDB connection string explicitly selects the staging database.
+
+Tell the agent when the values are saved. The agent will monitor actual service/deploy IDs and URLs, check readiness/CORS/proxy, and finish the remaining staging account and signed-in smoke setup. Blueprint sync is manual and both service auto-deploy triggers are off. The checked-in source is `render.staging.yaml`; frontend and backend repositories both use `release/node22-qa` on Node 22.24.0. Scheduled notification processing is disabled initially to avoid running it before test recipients are configured.
+
 ## Setup
 
 - Render backend: deploy `release/node22-qa` after Backend QA succeeds; use Node 22, `npm ci`, `npm start`, and `/api/ready` as the health check. Keep the approved Free plan.

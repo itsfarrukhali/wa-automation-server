@@ -44,6 +44,14 @@ Vercel built [the frontend Preview](https://wa-automation-client-e0w509swn-farru
 
 The user requested no browser automation. Browser acceptance remains manual; use [STAGING_MANUAL_QA.md](./STAGING_MANUAL_QA.md) for exact pages, inputs and expected outcomes. Do not mark staging acceptance complete until the deployment configuration, authenticated API checks, and the owner's browser results are recorded.
 
+### Render connection and staging plan follow-up
+
+Render is now connected, and the user confirmed workspace **Build with Farrukh** (`tea-cspq64t6l47c73fen6u0`). Read-only inspection found production service `srv-d92vgtlaeets73apr39g`, still on Free, branch `main`, live deploy `dep-dc37reg473hc73fd5o80`, commit `711e3e8`. Its source deploys automatically on commits. No production configuration or deployment was changed.
+
+The new `render.staging.yaml` defines an isolated Free frontend, API and Key Value service in Virginia with separate generated secrets, a staging Redis prefix, signed webhooks, and manual deploys. The frontend uses the staging backend's public origin because Free web services cannot receive private-network requests. A Render-hosted staging frontend avoids depending on Vercel SSO access. Current official Blueprint, compute-plan, private-network, deployment, health and environment-variable references were consulted; the Render Blueprint planner accepted this configuration.
+
+Blueprint `exs-dcqjms942hec73bv6410`, planned sync `exe-dcqjmsp42hec73bv65k0`, returned `planningOutcome=planned`. Its only actions create `zario-staging-redis-el8p`, `zario-staging-api-el8p`, `zario-staging-web-el8p`, and wire their configuration. No existing resource is adopted or updated. `autoSync=false`; service deploy triggers are off. The sync is not applied yet. Required manual values are `MONGODB_URI`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`; the user confirmed a separate staging MongoDB database/user is ready and will set its URI through Render. Exact secure input steps and the dashboard sync link are in the manual QA document. Staging readiness, signed-in smoke, and browser acceptance remain pending.
+
 Run `npm test` in the backend. The default runner uses disposable local MongoDB processes. If a Windows cache extraction is truncated, extract a clean copy from the MongoDB distribution and set `MONGOMS_SYSTEM_BINARY` to that executable. The optional `ZARIO_TEST_MONGODB_URI` fallback is for a dedicated test host. It generates a separate database per suite and drops that database on teardown. Use a test account restricted to a non-production environment.
 
 Run `npm run lint`, `npm run typecheck`, and `npm run build` in the frontend. On Windows, `npm run build -- --webpack` is a verified local fallback when Turbopack cannot create junctions.
