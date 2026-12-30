@@ -5,6 +5,9 @@ import {
   createCampaign,
   getCampaign,
   getCampaignAnalytics,
+  getCampaignReport,
+  getCampaignOutcomes,
+  recordCampaignCost,
   launchCampaign,
   listCampaigns,
   pauseCampaign,
@@ -14,6 +17,9 @@ import {
 } from "../../../controllers/campaign.controller.js";
 import {
   analyticsValidator,
+  campaignReportValidator,
+  campaignOutcomesValidator,
+  campaignCostValidator,
   campaignIdValidator,
   cancelCampaignValidator,
   cloneCampaignValidator,
@@ -39,6 +45,9 @@ router.post("/", createCampaignValidator, validate, createCampaign);
 router.get("/analytics", analyticsValidator, validate, getCampaignAnalytics);
 router.post("/preview", previewCampaignValidator, validate, previewCampaignRecipients);
 router.get("/:campaignId", campaignIdValidator, validate, getCampaign);
+router.get("/:campaignId/report", campaignReportValidator, validate, getCampaignReport);
+router.get("/:campaignId/outcomes", campaignOutcomesValidator, validate, getCampaignOutcomes);
+router.patch("/:campaignId/cost", campaignCostValidator, validate, recordCampaignCost);
 router.patch("/:campaignId", updateCampaignValidator, validate, updateCampaign);
 router.post("/:campaignId/launch", launchCampaignValidator, validate, launchCampaign);
 router.post("/:campaignId/pause", campaignIdValidator, validate, pauseCampaign);

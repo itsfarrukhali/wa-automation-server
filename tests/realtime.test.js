@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { createRealtimeBridge } from "../src/services/realtimeBridge.service.js";
 import {
   buildMessageEventData,
+  closeRealtimeBridge,
   getRealtimeClientCount,
   publishBusinessEvent,
   subscribeToBusinessEvents,
@@ -27,10 +29,50 @@ const createStream = () => {
     res.chunks.push(chunk);
     return true;
   };
+  res.end = () => { res.writableEnded = true; res.emit("close"); };
   return { req, res };
 };
 
 describe("Realtime message events", () => {
+  it("preserves campaign template identity and content snapshot markers in live updates", () => {
+    const event = buildMessageEventData({ _id: "message-1", customerId: "customer-1", campaignId: "campaign-1", contentType: "template", content: "Approved content", template: { name: "offer", language: "en", contentVerified: true, components: [{ private: "unneeded" }] } });
+    assert.equal(event.message.campaignId, "campaign-1");
+    assert.deepEqual(event.message.template, { name: "offer", language: "en", contentVerified: true });
+    assert.equal(event.message.content, "Approved content");
+  });
+  it("closes active event streams during shutdown", () => {
+    const client = createStream();
+    subscribeToBusinessEvents({ businessId: "business-shutdown", req: client.req, res: client.res });
+    closeRealtimeBridge();
+    assert.equal(client.res.writableEnded, true);
+    assert.equal(getRealtimeClientCount("business-shutdown"), 0);
+  });
+  it("relays only invalidation identifiers between server instances", async () => {
+    const channel = "test:realtime";
+    const subscriberA = new EventEmitter();
+    const subscriberB = new EventEmitter();
+    for (const subscriber of [subscriberA, subscriberB]) {
+      subscriber.subscribe = async () => 1;
+      subscriber.disconnect = () => {};
+    }
+    const packets = [];
+    const publisher = { publish: async (name, packet) => {
+      packets.push(packet);
+      subscriberA.emit("message", name, packet);
+      subscriberB.emit("message", name, packet);
+    } };
+    const receivedA = [];
+    const receivedB = [];
+    const options = { publisher, channel, onError: (error) => { throw error; } };
+    const a = createRealtimeBridge({ ...options, subscriber: subscriberA, instanceId: "a", deliver: (...args) => receivedA.push(args) });
+    const b = createRealtimeBridge({ ...options, subscriber: subscriberB, instanceId: "b", deliver: (...args) => receivedB.push(args) });
+    a.start(); b.start();
+    a.publish("business-1", "message.updated", { customerId: "customer-1", messageId: "message-1", action: "created_inbound", message: { content: "private" } });
+    assert.equal(receivedA.length, 0);
+    assert.deepEqual(receivedB[0], ["business-1", "message.updated", { customerId: "customer-1", messageId: "message-1", action: "created_inbound" }]);
+    assert.doesNotMatch(packets[0], /private/);
+    a.stop(); b.stop();
+  });
   it("serializes only the message fields needed by realtime clients", () => {
     const data = buildMessageEventData({
       _id: "message-1",

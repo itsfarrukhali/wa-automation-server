@@ -5,6 +5,7 @@ import Service from "../models/service.model.js";
 import User from "../models/user.model.js";
 import { getMyBusiness } from "./business.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
+import { isMoney, roundMoney, refundedAmount } from "../utils/helpers/money.utils.js";
 
 const ACTIVE_SCHEDULE_STATUSES = [
   "pending",
@@ -538,27 +539,55 @@ export const addPayment = async (userId, bookingId, payment) => {
   const { businessId } = await getBusinessContext(userId);
   const booking = await findBookingForBusiness(businessId, bookingId);
 
-  if (["cancelled", "rescheduled"].includes(booking.status)) {
+  if (["cancelled", "rescheduled"].includes(booking.status) || ["refunded", "waived"].includes(booking.paymentStatus)) {
     throw new AppError("Payments cannot be added to this booking.", 409);
   }
-  if (payment.amount > booking.amountDue) {
+  if (!isMoney(payment.amount, true)) throw new AppError("Payment must be a positive amount with at most two decimal places.", 422);
+  if (payment.amount > roundMoney(booking.amountDue)) {
     throw new AppError(
       `Payment exceeds the outstanding amount (${booking.amountDue}).`,
       422,
     );
   }
 
-  booking.payments.push({
+  const paid = roundMoney(booking.amountPaid + payment.amount);
+  const updated = await Booking.findOneAndUpdate({ _id: booking._id, businessId, deletedAt: null, updatedAt: booking.updatedAt, status: booking.status, amountPaid: booking.amountPaid, paymentStatus: booking.paymentStatus }, { $push: { payments: {
     amount: payment.amount,
     method: payment.method,
     reference: payment.reference,
     notes: payment.notes,
     receivedBy: userId,
-  });
-  booking.amountPaid += payment.amount;
-  booking.updatedBy = userId;
-  await booking.save();
-  return booking;
+  } }, $set: { amountPaid: paid, amountDue: roundMoney(Math.max(0, booking.totalAmount - paid)), paymentStatus: paid >= booking.totalAmount ? "paid" : "partial", updatedBy: userId } }, { returnDocument: "after", runValidators: true });
+  if (!updated) throw new AppError("Booking changed while recording payment. Refresh and check its payment history before trying again.", 409);
+  return updated;
+};
+
+export const recordRefund = async (userId, bookingId, refund) => {
+  if (!isMoney(refund.amount, true) || !/^[a-f0-9-]{36}$/i.test(refund.requestId || "") || typeof refund.reason !== "string" || !refund.reason.trim() || refund.reason.length > 500 || !["cash", "card", "jazzcash", "easypaisa", "bank_transfer"].includes(refund.method)) throw new AppError("Provide a valid refund amount, method, reason and request ID.", 422);
+  const { businessId } = await getBusinessContext(userId);
+  const booking = await findBookingForBusiness(businessId, bookingId);
+  const duplicate = booking.refunds?.find((item) => item.requestId === refund.requestId);
+  if (duplicate) {
+    if (duplicate.amount !== refund.amount || duplicate.method !== refund.method || duplicate.reason !== refund.reason.trim()) throw new AppError("This refund request ID was already used with different details.", 409);
+    return booking;
+  }
+  if (booking.status === "rescheduled") throw new AppError("Record refunds on the replacement booking.", 409);
+  if (booking.paymentStatus === "waived") throw new AppError("Waived bookings cannot be refunded.", 409);
+  const alreadyRefunded = refundedAmount(booking);
+  const remaining = roundMoney(booking.amountPaid - alreadyRefunded);
+  if (refund.amount > remaining) throw new AppError(`Refund exceeds the remaining received amount (${remaining}).`, 422);
+  const fullyRefunded = roundMoney(alreadyRefunded + refund.amount) >= roundMoney(booking.amountPaid);
+  const updated = await Booking.findOneAndUpdate({ _id: booking._id, businessId, deletedAt: null, updatedAt: booking.updatedAt, status: booking.status, amountPaid: booking.amountPaid, "refunds.requestId": { $ne: refund.requestId }, $expr: { $eq: [{ $size: { $ifNull: ["$refunds", []] } }, booking.refunds?.length || 0] } }, {
+    $push: { refunds: { requestId: refund.requestId, amount: refund.amount, method: refund.method, reason: refund.reason.trim(), refundedAt: new Date(), recordedBy: userId } },
+    $set: { paymentStatus: fullyRefunded ? "refunded" : booking.paymentStatus, amountDue: fullyRefunded ? 0 : booking.amountDue, updatedBy: userId },
+  }, { returnDocument: "after", runValidators: true });
+  if (!updated) {
+    const current = await findBookingForBusiness(businessId, bookingId);
+    const saved = current.refunds?.find((item) => item.requestId === refund.requestId);
+    if (saved && saved.amount === refund.amount && saved.method === refund.method && saved.reason === refund.reason.trim()) return current;
+    throw new AppError("Booking changed while recording refund. Refresh and check the refund history.", 409);
+  }
+  return updated;
 };
 
 export const deleteBooking = async (userId, bookingId) => {

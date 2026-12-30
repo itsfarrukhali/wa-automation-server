@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { env } from "../lib/env.js";
+import { refundedAmount, roundMoney } from "../utils/helpers/money.utils.js";
 
 const whatsappTrackingSchema = new mongoose.Schema(
   {
@@ -259,6 +260,14 @@ const bookingSchema = new mongoose.Schema(
 
     // Payment installments (for advance + remaining)
     payments: [paymentInstallmentSchema],
+    refunds: [{
+      requestId: { type: String, required: true },
+      amount: { type: Number, required: true, min: 0.01 },
+      method: { type: String, enum: ["cash", "card", "jazzcash", "easypaisa", "bank_transfer"], required: true },
+      reason: { type: String, required: true, maxlength: 500 },
+      refundedAt: { type: Date, default: Date.now },
+      recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    }],
 
     // Pakistani payment methods
     preferredPaymentMethod: {
@@ -380,6 +389,9 @@ const bookingSchema = new mongoose.Schema(
       transform(_doc, ret) {
         delete ret.__v;
         delete ret.internalNotes;
+        ret.amountRefunded = refundedAmount(ret);
+        ret.netReceived = roundMoney((ret.amountPaid || 0) - ret.amountRefunded);
+        if (["refunded", "waived"].includes(ret.paymentStatus)) ret.amountDue = 0;
         return ret;
       },
     },
@@ -442,6 +454,7 @@ bookingSchema.index({ businessId: 1, scheduledAt: 1, paymentStatus: 1 });
 
 // For date-based reports
 bookingSchema.index({ businessId: 1, createdAt: -1 });
+bookingSchema.index({ businessId: 1, customerId: 1, createdAt: -1 });
 bookingSchema.index({ scheduledAt: 1, status: 1 });
 
 // MIDDLEWARE
@@ -463,7 +476,7 @@ bookingSchema.pre("save", function () {
     };
   }
 
-  this.amountDue = Math.max(0, this.totalAmount - this.amountPaid);
+  this.amountDue = ["refunded", "waived"].includes(this.paymentStatus) ? 0 : Math.max(0, this.totalAmount - this.amountPaid);
 
   if (this.paymentStatus !== "refunded" && this.paymentStatus !== "waived") {
     if (this.amountPaid >= this.totalAmount && this.totalAmount > 0) {

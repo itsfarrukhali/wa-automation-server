@@ -3,6 +3,13 @@ import { asyncHandler } from "../utils/helpers/errorHandler.utils.js";
 import * as MessageService from "../services/message.service.js";
 import { getMyBusiness } from "../services/business.service.js";
 import { subscribeToBusinessEvents } from "../services/realtime.service.js";
+import * as ConversationService from "../services/conversation.service.js";
+
+export const listConversationAssignees = asyncHandler(async (req, res) =>
+  ApiResponseUtil.success(res, { assignees: await ConversationService.listAssignees(req.user.userId) }));
+
+export const updateConversation = asyncHandler(async (req, res) =>
+  ApiResponseUtil.success(res, { conversation: await ConversationService.updateConversation(req.user.userId, req.user.role, req.params.customerId, req.body) }));
 
 export const streamMessageEvents = asyncHandler(async (req, res) => {
   const business = await getMyBusiness(req.user.userId);

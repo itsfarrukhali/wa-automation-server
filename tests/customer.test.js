@@ -46,8 +46,11 @@ const createTenant = async (suffix, customerLimit = 100) => {
 };
 
 before(async () => {
-  mongod = await MongoMemoryServer.create();
-  await mongoose.connect(mongod.getUri());
+  if (mongoose.connection.readyState !== 1) {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+  }
+  await Customer.init();
   await Category.create({
     name: "salon",
     displayName: "Salon",
@@ -56,6 +59,7 @@ before(async () => {
 });
 
 after(async () => {
+  if (!mongod) return;
   await mongoose.disconnect();
   await mongod.stop();
 });

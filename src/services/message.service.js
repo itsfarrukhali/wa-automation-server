@@ -1,7 +1,10 @@
 import mongoose from "mongoose";
+import { audienceFilter } from "./customerAudience.service.js";
 import Business from "../models/business/business.model.js";
 import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
+import Conversation from "../models/conversation.model.js";
+import User from "../models/user.model.js";
 import { getMyBusiness } from "./business.service.js";
 import { resolveWhatsAppMessagingCredentials } from "./whatsappCredentials.service.js";
 import { incrementTemplateUsageByName } from "./template.service.js";
@@ -306,66 +309,65 @@ export const listMessages = async (
 
 export const getInbox = async (
   userId,
-  { limit = 50, status = "all", search } = {},
+  { limit = 50, status = "all", search, conversationStatus = "all", assignment = "all", labelId, segmentId } = {},
 ) => {
   const business = await getMyBusiness(userId);
   const safeLimit = Number(limit);
   const filter = { businessId: business._id };
+  if (labelId || segmentId) filter.customerId = { $in: await Customer.find({ businessId: business._id, deletedAt: null, status: { $ne: "deleted" }, ...await audienceFilter(business._id, { labelId, segmentId }) }).distinct("_id") };
 
   if (search) {
     filter.$text = { $search: search };
   }
 
-  const messages = await MessageLog.find(filter)
-    .sort({ sentAt: -1, _id: -1 })
-    .limit(Math.max(safeLimit * 10, 100))
-    .populate(
-      "customerId",
-      "name phone whatsappNumber waProfileName optedOut whatsappOptIn",
-    )
-    .lean();
+  const match = {};
+  if (status === "unread") match.unreadCount = { $gt: 0 };
+  if (status === "needs_human") match.needsHuman = true;
+  if (conversationStatus !== "all") match["conversation.status"] = conversationStatus;
+  if (assignment === "mine") match["conversation.assignedTo"] = new mongoose.Types.ObjectId(userId);
+  if (assignment === "unassigned") match["conversation.assignedTo"] = null;
 
-  const conversationsByCustomer = new Map();
-
-  for (const message of messages) {
-    const customerId = message.customerId?._id?.toString();
-    if (!customerId) continue;
-
-    if (!conversationsByCustomer.has(customerId)) {
-      conversationsByCustomer.set(customerId, {
-        customer: message.customerId,
-        lastMessage: message,
-        lastMessageAt: message.sentAt || message.createdAt,
-        unreadCount: 0,
-        needsHuman:
-          message.direction === "in" &&
-          Boolean(message.requiredHumanIntervention),
-      });
-    }
-
-    const conversation = conversationsByCustomer.get(customerId);
-    const readByStaff = message.readReceipts?.some(
-      (receipt) => receipt.readerType === "staff",
-    );
-
-    if (message.direction === "in" && !readByStaff) {
-      conversation.unreadCount += 1;
-    }
-  }
-
-  let conversations = Array.from(conversationsByCustomer.values());
-
-  if (status === "unread") {
-    conversations = conversations.filter((item) => item.unreadCount > 0);
-  }
-  if (status === "needs_human") {
-    conversations = conversations.filter((item) => item.needsHuman);
-  }
-
-  return {
-    conversations: conversations.slice(0, safeLimit),
-    total: conversations.length,
-  };
+  const [result] = await MessageLog.aggregate([
+    { $match: filter },
+    { $sort: { sentAt: -1, _id: -1 } },
+    { $group: {
+      _id: "$customerId",
+      lastMessage: { $first: "$$ROOT" },
+      unreadCount: { $sum: { $cond: [{ $and: [
+        { $eq: ["$direction", "in"] },
+        { $eq: [{ $size: { $filter: { input: { $ifNull: ["$readReceipts", []] }, as: "receipt", cond: { $eq: ["$$receipt.readerType", "staff"] } } } }, 0] },
+      ] }, 1, 0] } },
+    } },
+    { $lookup: { from: Customer.collection.name, localField: "_id", foreignField: "_id", as: "customer" } },
+    { $unwind: "$customer" },
+    { $lookup: { from: Conversation.collection.name, let: { customer: "$_id" }, pipeline: [
+      { $match: { $expr: { $and: [{ $eq: ["$businessId", business._id] }, { $eq: ["$customerId", "$$customer"] }] } } },
+      { $limit: 1 },
+    ], as: "conversation" } },
+    { $set: {
+      conversation: { $ifNull: [{ $first: "$conversation" }, { status: "open", assignedTo: null }] },
+      lastMessageAt: { $ifNull: ["$lastMessage.sentAt", "$lastMessage.createdAt"] },
+      needsHuman: { $and: [{ $eq: ["$lastMessage.direction", "in"] }, { $eq: ["$lastMessage.requiredHumanIntervention", true] }] },
+    } },
+    { $match: match },
+    { $sort: { lastMessageAt: -1, _id: -1 } },
+    { $facet: { total: [{ $count: "count" }], items: [
+      { $limit: safeLimit },
+      { $lookup: { from: User.collection.name, localField: "conversation.assignedTo", foreignField: "_id", as: "assignee" } },
+      { $set: { conversation: {
+        status: "$conversation.status",
+        assignedTo: { $cond: [{ $gt: [{ $size: "$assignee" }, 0] }, {
+          _id: { $first: "$assignee._id" }, name: { $first: "$assignee.name" }, role: { $first: "$assignee.role" },
+        }, null] },
+      } } },
+      { $project: {
+        customer: { _id: 1, name: 1, phone: 1, whatsappNumber: 1, waProfileName: 1, optedOut: 1, whatsappOptIn: 1 },
+        lastMessage: 1, lastMessageAt: 1, unreadCount: 1, needsHuman: 1,
+        conversation: 1,
+      } },
+    ] } },
+  ]);
+  return { conversations: result.items, total: result.total[0]?.count || 0 };
 };
 
 export const getConversationThread = async (
@@ -392,7 +394,7 @@ export const getConversationThread = async (
     deletedAt: null,
   };
   const windowOpenedAt = new Date(Date.now() - CUSTOMER_SERVICE_WINDOW_MS);
-  const [customer, messages, recentInbound] = await Promise.all([
+  const [customer, messages, recentInbound, conversation] = await Promise.all([
     Customer.findOne(customerFilter).select(
       "name phone whatsappNumber waProfileName optedOut whatsappOptIn whatsappOptInAt whatsappOptInSource",
     ),
@@ -410,6 +412,7 @@ export const getConversationThread = async (
       direction: "in",
       sentAt: { $gte: windowOpenedAt },
     }),
+    Conversation.findOne({ businessId: business._id, customerId }).select("status assignedTo").populate("assignedTo", "name role").lean(),
   ]);
 
   if (!customer) throw new AppError("Customer not found", 404);
@@ -418,6 +421,7 @@ export const getConversationThread = async (
     customerId,
     customer,
     customerServiceWindowOpen: Boolean(recentInbound),
+    conversation: conversation || { status: "open", assignedTo: null },
     messages,
     nextBefore: messages.at(-1)?.sentAt || null,
   };

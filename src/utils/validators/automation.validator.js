@@ -22,6 +22,8 @@ export const validate = (req, res, next) => {
 };
 
 const optionalRuleFields = [
+  body("actionType").optional().isIn(["reply", "macro"]),
+  body("macroId").optional({ nullable: true }).isMongoId(),
   body("description")
     .optional()
     .trim()
@@ -53,6 +55,7 @@ const optionalRuleFields = [
     .isBoolean()
     .withMessage("trigger.matchCase must be a boolean"),
   body("response.text")
+    .if((_value, { req }) => req.body.actionType !== "macro")
     .optional()
     .trim()
     .isLength({ min: 1, max: 4096 })
@@ -74,6 +77,7 @@ export const createAutomationRuleValidator = [
     .isArray({ min: 1, max: 20 })
     .withMessage("trigger.keywords must contain 1 to 20 values"),
   body("response.text")
+    .if((_value, { req }) => req.body.actionType !== "macro")
     .trim()
     .notEmpty()
     .withMessage("response.text is required")

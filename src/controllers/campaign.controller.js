@@ -28,6 +28,18 @@ export const getCampaign = asyncHandler(async (req, res) => {
   return ApiResponseUtil.success(res, result);
 });
 
+export const getCampaignReport = asyncHandler(async (req, res) => {
+  return ApiResponseUtil.success(res, await CampaignService.getCampaignReport(req.user.userId, req.params.campaignId, req.query));
+});
+
+export const getCampaignOutcomes = asyncHandler(async (req, res) => {
+  return ApiResponseUtil.success(res, await CampaignService.getCampaignOutcomes(req.user.userId, req.params.campaignId, req.query));
+});
+
+export const recordCampaignCost = asyncHandler(async (req, res) => {
+  return ApiResponseUtil.success(res, await CampaignService.recordCampaignCost(req.user.userId, req.params.campaignId, req.body), "Campaign cost recorded");
+});
+
 export const updateCampaign = asyncHandler(async (req, res) => {
   const result = await CampaignService.updateCampaign(
     req.user.userId,

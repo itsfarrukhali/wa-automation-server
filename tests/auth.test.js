@@ -22,6 +22,8 @@ import { use, expect } from "chai";
 import chaiAsPromised from "chai-as-promised";
 import request from "supertest";
 import mongoose from "mongoose";
+import nodemailer from "nodemailer";
+import sinon from "sinon";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import Category from "../src/models/common/categorySchema.js";
 
@@ -29,6 +31,7 @@ use(chaiAsPromised);
 
 let app;
 let mongod;
+let emailTransport;
 
 // Test data
 
@@ -103,11 +106,13 @@ const registerAndLogin = async (userData = validUser) => {
 
 before(async () => {
   // Start in-memory MongoDB
-  mongod = await MongoMemoryServer.create();
-  const uri = mongod.getUri();
-  await mongoose.connect(uri);
+  if (mongoose.connection.readyState !== 1) {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+  }
 
   // Set required env vars before importing app
+  // These HTTP cases cover the development-only token preview flows as well.
   process.env.NODE_ENV = "development";
   process.env.RATE_LIMIT_ENABLED = "false";
   process.env.JWT_ACCESS_SECRET = "test_jwt_access_secret_for_ci_only";
@@ -121,6 +126,11 @@ before(async () => {
   process.env.WEBHOOK_VERIFY_TOKEN = "test_webhook_verify_token";
   process.env.WHATSAPP_ENCRYPTION_KEY = "test_encryption_key";
 
+  emailTransport = sinon.stub(nodemailer, "createTransport").returns({
+    verify: (callback) => callback(null, true),
+    sendMail: async () => ({ messageId: "auth-test" }),
+  });
+
   // Import the Express app after env is set.
   // Do not import server.js in tests because it starts the HTTP listener.
   const mod = await import("../app.js");
@@ -130,6 +140,8 @@ before(async () => {
 });
 
 after(async () => {
+  emailTransport?.restore();
+  if (!mongod) return;
   await mongoose.disconnect();
   await mongod.stop();
 });

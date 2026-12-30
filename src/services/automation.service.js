@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import AutomationRule from "../models/automationRule.model.js";
 import Business from "../models/business/business.model.js";
 import MessageLog from "../models/messagelog.model.js";
+import Macro from "../models/macro.model.js";
+import { applyMacro } from "./macro.service.js";
 import { getMyBusiness } from "./business.service.js";
 import { resolveWhatsAppMessagingCredentials } from "./whatsappCredentials.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
@@ -23,7 +25,28 @@ const ensureObjectId = (id, label) => {
   }
 };
 
+async function validateAction(business, data) {
+  if (data.actionType && !["reply", "macro"].includes(data.actionType)) throw new AppError("Invalid automation action.", 422);
+  if (data.actionType === "macro") {
+    if (!mongoose.isValidObjectId(data.macroId) || !await Macro.exists({ _id: data.macroId, businessId: business._id })) throw new AppError("Select a macro from this business.", 422);
+  }
+}
+
+export async function previewAutomations(userId, text) {
+  const business = await getMyBusiness(userId);
+  const rules = await AutomationRule.find({ businessId: business._id, isActive: true }).sort({ priority: 1, createdAt: 1 });
+  const matches = [];
+  for (const rule of rules) {
+    if (!rule.matches(text)) continue;
+    matches.push({ id: rule._id, name: rule.name, actionType: rule.actionType || "reply", response: rule.response, macroId: rule.macroId });
+    if (rule.stopProcessing) break;
+  }
+  return { matches };
+}
+
 const normalizeRulePayload = (data = {}) => ({
+  actionType: data.actionType ?? "reply",
+  macroId: data.actionType === "macro" ? data.macroId : null,
   name: data.name,
   description: data.description || "",
   isActive: data.isActive !== undefined ? data.isActive : true,
@@ -69,9 +92,10 @@ const assertCanSendMessage = (business) => {
 
 export const createAutomationRule = async (userId, data) => {
   const business = await getMyBusiness(userId);
+  await validateAction(business, data);
   const limit = business.plan?.limits?.automationRules ?? 2;
 
-  if (limit !== -1) {
+  if (limit !== -1 && data.isActive !== false) {
     const currentCount = await AutomationRule.countDocuments({
       businessId: business._id,
       isActive: true,
@@ -144,7 +168,15 @@ export const getAutomationRule = async (userId, ruleId) => {
 
 export const updateAutomationRule = async (userId, ruleId, data) => {
   const rule = await getAutomationRule(userId, ruleId);
+  const business = await getMyBusiness(userId);
+  await validateAction(business, { actionType: data.actionType ?? rule.actionType, macroId: data.macroId ?? rule.macroId });
+  if (data.isActive === true && !rule.isActive) {
+    const limit = business.plan?.limits?.automationRules ?? 2;
+    if (limit !== -1 && await AutomationRule.countDocuments({ businessId: business._id, isActive: true }) >= limit) throw new AppError("Automation rule limit reached for this plan.", 403);
+  }
   const updates = normalizeRulePayload({
+    actionType: data.actionType ?? rule.actionType,
+    macroId: data.macroId ?? rule.macroId,
     name: data.name ?? rule.name,
     description: data.description ?? rule.description,
     isActive: data.isActive ?? rule.isActive,
@@ -202,6 +234,12 @@ export const processInboundAutomations = async ({
     );
 
     try {
+      if (rule.actionType === "macro") {
+        await applyMacro(business.ownerId, "owner", rule.macroId, customer._id);
+        results.push({ action: "automation_macro_applied", ruleId: rule._id });
+        if (rule.stopProcessing) break;
+        continue;
+      }
       assertCanSendMessage(business);
 
       const outbound = await MessageLog.create({

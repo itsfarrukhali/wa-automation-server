@@ -4,6 +4,7 @@ import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
 import { env } from "../lib/env.js";
 import { processInboundAutomations } from "./automation.service.js";
+import { reopenResolvedConversation } from "./conversation.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
 import {
   buildMessageEventData,
@@ -114,11 +115,11 @@ const contentTypeForInbound = (type) => {
   return "text";
 };
 
-const findBusinessFromChange = async (change) => {
+const findBusinessesFromChange = async (change) => {
   const phoneNumberId = change?.value?.metadata?.phone_number_id;
-  if (!phoneNumberId) return null;
+  if (!phoneNumberId) return [];
 
-  return Business.findOne({
+  return Business.find({
     "whatsapp.phoneNumberId": String(phoneNumberId),
     isActive: true,
   }).select("+whatsapp.accessToken +whatsapp.wabaId");
@@ -248,6 +249,19 @@ const processInboundMessage = async ({ business, value, message }) => {
     return { action: "duplicate_inbound", messageId: duplicate?._id };
   }
 
+  await reopenResolvedConversation(business._id, customer._id);
+
+  // Make the message visible immediately; automation may call an external API
+  // and should not hold up the inbox. Opt-in/out events are emitted after the
+  // customer preferences have been updated below.
+  if (!isOptOut && !isOptIn) {
+    publishBusinessEvent(
+      business._id,
+      "message.updated",
+      buildMessageEventData(log, { action: "created_inbound" }),
+    );
+  }
+
   await Customer.updateOne(
     { _id: customer._id },
     {
@@ -320,16 +334,10 @@ const processInboundMessage = async ({ business, value, message }) => {
     text: content,
   });
 
-  publishBusinessEvent(
-    business._id,
-    "message.updated",
-    buildMessageEventData(log, { action: "created_inbound" }),
-  );
-
   return { action: "created_inbound", messageId: log._id, automations };
 };
 
-const processStatusUpdate = async ({ business, status }) => {
+const processStatusUpdate = async ({ business, status, attempt = 0 }) => {
   const mappedStatus = STATUS_MAP[status.status];
   if (!mappedStatus) {
     await recordWebhookEvent(business._id, "status_ignored", {
@@ -340,7 +348,7 @@ const processStatusUpdate = async ({ business, status }) => {
   }
 
   const message = await MessageLog.findByWaMessageId(status.id);
-  if (!message) {
+  if (!message || String(message.businessId) !== String(business._id) || message.direction !== "out") {
     await recordWebhookEvent(business._id, "status_missing_message", {
       waMessageId: status.id,
       status: mappedStatus,
@@ -358,7 +366,7 @@ const processStatusUpdate = async ({ business, status }) => {
   }
 
   const statusRank = { pending: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
-  if ((statusRank[previousStatus] ?? -1) > (statusRank[mappedStatus] ?? -1)) {
+  if ((statusRank[previousStatus] ?? -1) > (statusRank[mappedStatus] ?? -1) || (mappedStatus === "failed" && ["delivered", "read"].includes(previousStatus))) {
     return {
       action: "stale_status_ignored",
       waMessageId: status.id,
@@ -367,11 +375,15 @@ const processStatusUpdate = async ({ business, status }) => {
     };
   }
 
-  await message.updateFromWebhook({
+  const updated = await message.updateFromWebhook({
     status: mappedStatus,
     timestamp: status.timestamp,
     error: status.errors?.[0],
   });
+  if (updated === null) {
+    if (attempt >= 3) throw new AppError("Message receipt changed concurrently. Retry the webhook.", 503);
+    return processStatusUpdate({ business, status, attempt: attempt + 1 });
+  }
 
   if (previousStatus !== mappedStatus) {
     const inc = {};
@@ -421,19 +433,32 @@ export const processWhatsAppWebhook = async (payload = {}) => {
         continue;
       }
 
-      const business = await findBusinessFromChange(change);
-      if (!business) {
+      const businesses = await findBusinessesFromChange(change);
+      if (!businesses.length) {
         ignored += 1;
         results.push({ action: "business_not_found" });
         continue;
       }
 
       const value = change.value || {};
-      for (const message of value.messages || []) {
-        results.push(await processInboundMessage({ business, value, message }));
-      }
       for (const status of value.statuses || []) {
-        results.push(await processStatusUpdate({ business, status }));
+        const message = await MessageLog.findByWaMessageId(status.id);
+        const business = message && businesses.find(
+          (item) => String(item._id) === String(message.businessId),
+        );
+        if (business) {
+          results.push(await processStatusUpdate({ business, status }));
+        } else if (!message && businesses.length === 1) {
+          results.push(await processStatusUpdate({ business: businesses[0], status }));
+        } else {
+          results.push({ action: "missing_message", waMessageId: status.id });
+        }
+      }
+      if ((value.messages || []).length && businesses.length > 1) {
+        throw new AppError("WhatsApp phone number is connected to multiple businesses. Resolve the duplicate connection before processing inbound messages.", 409);
+      }
+      for (const message of value.messages || []) {
+        results.push(await processInboundMessage({ business: businesses[0], value, message }));
       }
     }
   }

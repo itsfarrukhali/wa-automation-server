@@ -1,6 +1,13 @@
 import crypto from "crypto";
 import { getMyBusiness, upgradePlan } from "./business.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
+import { env } from "../lib/env.js";
+
+const requireDemoCheckout = () => {
+  if (!["development", "test"].includes(env.NODE_ENV)) {
+    throw new AppError("Self-service checkout is unavailable. Contact Zario support to arrange a plan upgrade.", 403);
+  }
+};
 
 export const PLAN_CATALOG = {
   free: {
@@ -115,6 +122,7 @@ export const getSubscription = async (userId) => {
 };
 
 export const createCheckoutIntent = async (userId, { plan, paymentMethod }) => {
+  requireDemoCheckout();
   const business = await getMyBusiness(userId);
 
   if (!VALID_PLANS.includes(plan)) {
@@ -148,6 +156,7 @@ export const confirmManualPayment = async (
   userId,
   { plan, paymentMethod = "manual", reference, amount },
 ) => {
+  requireDemoCheckout();
   const business = await getMyBusiness(userId);
 
   if (!VALID_PLANS.includes(plan) || plan === "free") {

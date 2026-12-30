@@ -5,6 +5,18 @@ const DEFAULT_BACKEND_URL = "https://wa-automation-server-vyzg.onrender.com";
 const REQUEST_TIMEOUT_MS = 30_000;
 const BACKEND_WAKE_TIMEOUT_MS = 90_000;
 
+const staging = process.argv.includes("--staging");
+if (staging) {
+  for (const name of ["SMOKE_FRONTEND_URL", "SMOKE_BACKEND_URL", "SMOKE_EMAIL", "SMOKE_PASSWORD"]) {
+    if (!process.env[name]?.trim()) throw new Error(`Staging smoke requires ${name}`);
+  }
+  if (process.argv.includes("--public-only")) throw new Error("Staging smoke requires authenticated checks");
+  if (normalizeBaseUrl(process.env.SMOKE_FRONTEND_URL) === DEFAULT_FRONTEND_URL ||
+      normalizeBaseUrl(process.env.SMOKE_BACKEND_URL) === DEFAULT_BACKEND_URL) {
+    throw new Error("Staging smoke must target separate staging deployments");
+  }
+}
+
 const frontendUrl = normalizeBaseUrl(
   process.env.SMOKE_FRONTEND_URL || DEFAULT_FRONTEND_URL,
 );
@@ -14,6 +26,7 @@ const backendUrl = normalizeBaseUrl(
 const apiUrl = `${backendUrl}/api/v1`;
 const smokeEmail = process.env.SMOKE_EMAIL?.trim();
 const smokePassword = process.env.SMOKE_PASSWORD;
+const publicOnly = process.argv.includes("--public-only");
 
 const results = [];
 
@@ -156,7 +169,7 @@ const publicChecks = async () => {
     return `mongo=connected, redis=connected (${result.durationMs}ms)`;
   });
 
-  await runCheck("Production CORS", async () => {
+  await runCheck("API CORS", async () => {
     const result = await request(`${apiUrl}/auth/login`, {
       method: "OPTIONS",
       headers: {
@@ -177,6 +190,15 @@ const publicChecks = async () => {
     const result = await request(`${apiUrl}/auth/me`);
     expectStatus(result.response.status, 401, "Unauthenticated /auth/me");
     return "HTTP 401 as expected";
+  });
+
+  await runCheck("Frontend API proxy", async () => {
+    const result = await request(`${frontendUrl}/api/v1/auth/me`);
+    expectStatus(result.response.status, 401, "Frontend API proxy");
+    if (!result.json || result.json.success !== false) {
+      throw new Error("Frontend proxy did not return the backend authentication response");
+    }
+    return "same-origin API returned HTTP 401 as expected";
   });
 
   await runCheck("Unknown API route", async () => {
@@ -210,13 +232,13 @@ const authenticatedChecks = async () => {
   let refreshCookie;
   let authenticatedRole;
 
-  await runCheck("Production login", async () => {
+  await runCheck("Account login", async () => {
     const result = await request(`${apiUrl}/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: smokeEmail, password: smokePassword }),
     });
-    expectStatus(result.response.status, 200, "Production login");
+    expectStatus(result.response.status, 200, "Account login");
     accessToken = result.json?.data?.accessToken;
     if (!accessToken) throw new Error("Login response did not include an access token");
     refreshCookie = extractCookie(result.response.headers.get("set-cookie"));
@@ -225,6 +247,21 @@ const authenticatedChecks = async () => {
 
   if (!accessToken) return;
   const authHeaders = { Authorization: `Bearer ${accessToken}` };
+
+  await runCheck("Refresh session", async () => {
+    if (!refreshCookie) throw new Error("Login did not set a refresh cookie");
+    const result = await request(`${apiUrl}/auth/refresh`, {
+      method: "POST",
+      headers: { Cookie: refreshCookie },
+    });
+    expectStatus(result.response.status, 200, "Refresh session");
+    if (!result.json?.data?.accessToken) throw new Error("Refresh response did not include an access token");
+    const rotatedCookie = extractCookie(result.response.headers.get("set-cookie"));
+    if (!rotatedCookie) throw new Error("Refresh did not rotate the session cookie");
+    refreshCookie = rotatedCookie;
+    authHeaders.Authorization = `Bearer ${result.json.data.accessToken}`;
+    return "rotated cookie and renewed access token";
+  });
 
   await runCheck("Authenticated user", async () => {
     const result = await request(`${apiUrl}/auth/me`, { headers: authHeaders });
@@ -288,13 +325,19 @@ const authenticatedChecks = async () => {
       },
     });
     expectStatus(result.response.status, 200, "Logout");
+    const clearedCookie = result.response.headers.get("set-cookie") || "";
+    if (!/expires=Thu, 01 Jan 1970|max-age=0/i.test(clearedCookie)) {
+      throw new Error("Logout did not expire the refresh cookie");
+    }
+    const afterLogout = await request(`${apiUrl}/auth/refresh`, { method: "POST" });
+    expectStatus(afterLogout.response.status, 401, "Refresh without a session cookie");
     return "temporary login session removed";
   });
 };
 
 const printReport = () => {
   const width = Math.max(...results.map(({ name }) => name.length), 20);
-  console.log(`\nZario production smoke test`);
+  console.log(`\nZario ${staging ? "staging" : "production"} smoke test`);
   console.log(`Frontend: ${frontendUrl}`);
   console.log(`Backend:  ${backendUrl}\n`);
   for (const result of results) {
@@ -329,5 +372,6 @@ function extractCookie(setCookie) {
 }
 
 await publicChecks();
-await authenticatedChecks();
+if (publicOnly) record("Authenticated checks", "SKIP", 0, "Public-only run");
+else await authenticatedChecks();
 printReport();

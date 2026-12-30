@@ -1,4 +1,28 @@
+import crypto from "node:crypto";
+import { env } from "../lib/env.js";
+import { getRedisClient } from "../lib/redis.js";
+import logger from "../lib/logger.js";
+import { createRealtimeBridge } from "./realtimeBridge.service.js";
+
 const clientsByBusiness = new Map();
+let bridge;
+
+const getBridge = () => {
+  if (bridge) return bridge;
+  // Tests must not connect to Redis credentials from a developer's .env.
+  if (env.NODE_ENV === "test") return null;
+  const publisher = getRedisClient();
+  if (!publisher) return null;
+  bridge = createRealtimeBridge({
+    publisher,
+    subscriber: publisher.duplicate(),
+    channel: `${env.REDIS_KEY_PREFIX}:realtime:messages`,
+    instanceId: crypto.randomUUID(),
+    deliver: deliverLocal,
+    onError: (error) => logger.warn("realtime_redis_error", { message: error.message }),
+  });
+  return bridge;
+};
 
 const serializeEvent = (event, data) =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -18,6 +42,12 @@ export const buildMessageEventData = (message, extra = {}) => {
       direction: source?.direction,
       contentType: source?.contentType,
       content: source?.content,
+      campaignId: source?.campaignId ? String(source.campaignId) : undefined,
+      template: source?.template?.name ? {
+        name: source.template.name,
+        language: source.template.language,
+        contentVerified: source.template.contentVerified,
+      } : undefined,
       status: source?.status,
       type: source?.type,
       waCustomerPhone: source?.waCustomerPhone,
@@ -31,6 +61,7 @@ export const buildMessageEventData = (message, extra = {}) => {
 };
 
 export const subscribeToBusinessEvents = ({ businessId, req, res }) => {
+  getBridge()?.start();
   const key = String(businessId);
   const clients = clientsByBusiness.get(key) || new Set();
 
@@ -69,7 +100,7 @@ export const subscribeToBusinessEvents = ({ businessId, req, res }) => {
   res.once("close", cleanup);
 };
 
-export const publishBusinessEvent = (businessId, event, data = {}) => {
+const deliverLocal = (businessId, event, data = {}) => {
   const clients = clientsByBusiness.get(String(businessId));
   if (!clients?.size) return 0;
 
@@ -86,6 +117,23 @@ export const publishBusinessEvent = (businessId, event, data = {}) => {
   }
 
   return delivered;
+};
+
+export const publishBusinessEvent = (businessId, event, data = {}) => {
+  const delivered = deliverLocal(businessId, event, data);
+  getBridge()?.publish(businessId, event, data);
+  return delivered;
+};
+
+export const closeRealtimeBridge = () => {
+  bridge?.stop();
+  bridge = null;
+  for (const clients of clientsByBusiness.values()) {
+    for (const client of clients) {
+      if (!client.res.writableEnded && !client.res.destroyed) client.res.end();
+    }
+  }
+  clientsByBusiness.clear();
 };
 
 export const getRealtimeClientCount = (businessId) =>

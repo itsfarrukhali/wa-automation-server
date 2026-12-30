@@ -60,11 +60,13 @@ const automationRuleSchema = new mongoose.Schema(
       },
       text: {
         type: String,
-        required: true,
+        required: function () { return this.actionType !== "macro"; },
         trim: true,
         maxlength: 4096,
       },
     },
+    actionType: { type: String, enum: ["reply", "macro"], default: "reply" },
+    macroId: { type: mongoose.Schema.Types.ObjectId, ref: "Macro", default: null },
     stopProcessing: {
       type: Boolean,
       default: true,

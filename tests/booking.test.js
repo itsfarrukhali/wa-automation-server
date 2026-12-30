@@ -12,6 +12,7 @@ import Service from "../src/models/service.model.js";
 import User from "../src/models/user.model.js";
 
 let mongod;
+let ownsMongoConnection = false;
 let owner;
 let business;
 let customer;
@@ -89,18 +90,19 @@ const createBooking = (overrides = {}) =>
   });
 
 before(async () => {
-  mongod = await MongoMemoryServer.create();
-  await mongoose.connect(mongod.getUri());
-  await Category.create({
-    name: "salon",
-    displayName: "Salon",
-    isActive: true,
-  });
+  if (mongoose.connection.readyState !== 1) {
+    mongod = await MongoMemoryServer.create();
+    await mongoose.connect(mongod.getUri());
+    ownsMongoConnection = true;
+  }
+  await Category.findOneAndUpdate({ name: "salon" }, { $set: { displayName: "Salon", isActive: true } }, { upsert: true });
 });
 
 after(async () => {
-  await mongoose.disconnect();
-  await mongod.stop();
+  if (ownsMongoConnection) {
+    await mongoose.disconnect();
+    await mongod.stop();
+  }
 });
 
 beforeEach(async () => {

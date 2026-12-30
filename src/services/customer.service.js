@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import Customer from "../models/customer.model.js";
 import Business from "../models/business/business.model.js";
+import { audienceFilter } from "./customerAudience.service.js";
 import { getMyBusiness } from "./business.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
 
@@ -145,6 +146,7 @@ export const listCustomers = async (userId, options = {}) => {
     filter.$or = [{ name: pattern }, { phone: pattern }, { email: pattern }];
   }
   if (tag) filter.tags = tag;
+  Object.assign(filter, await audienceFilter(businessId, options));
   if (source) filter.source = source;
   if (whatsappOptIn !== undefined) {
     filter.whatsappOptIn =
@@ -187,6 +189,45 @@ export const getCustomer = async (userId, customerId) => {
   return findCustomerForBusiness(businessId, customerId, {
     includePrivate: true,
   });
+};
+
+export const getInboxCustomerContext = async (userId, customerId) => {
+  const { business, businessId } = await getBusinessContext(userId);
+  const customer = await findCustomerForBusiness(businessId, customerId);
+  const { default: Booking } = await import("../models/booking.model.js");
+  const bookingFilter = { businessId, customerId: customer._id, deletedAt: null };
+  const fields = "scheduledAt status paymentStatus totalAmount amountPaid serviceId staffId serviceDetails staffDetails";
+  const now = new Date();
+  const [upcoming, recent] = await Promise.all([
+    Booking.findOne({ ...bookingFilter, scheduledAt: { $gte: now }, status: { $in: ["pending", "confirmed", "arrived", "in_progress"] } })
+      .sort({ scheduledAt: 1, _id: 1 }).select(fields).populate("serviceId", "name").populate("staffId", "name").lean(),
+    Booking.find({ ...bookingFilter, scheduledAt: { $lt: now } })
+      .sort({ scheduledAt: -1, _id: -1 }).limit(5).select(fields).populate("serviceId", "name").populate("staffId", "name").lean(),
+  ]);
+  const bookingSummary = (booking) => booking && ({
+    _id: booking._id, scheduledAt: booking.scheduledAt, status: booking.status,
+    paymentStatus: booking.paymentStatus, totalAmount: booking.totalAmount,
+    amountPaid: booking.amountPaid,
+    serviceName: booking.serviceId?.name || booking.serviceDetails?.name || "Service",
+    staffName: booking.staffId?.name || booking.staffDetails?.name || null,
+  });
+  return {
+    customer: {
+      _id: customer._id, name: customer.name, phone: customer.phone,
+      whatsappNumber: customer.whatsappNumber, email: customer.email,
+      photoUrl: customer.waProfilePicture, status: customer.status, source: customer.source, labelIds: customer.labelIds,
+      consentGiven: customer.consentGiven, whatsappOptIn: customer.whatsappOptIn,
+      whatsappOptInAt: customer.whatsappOptInAt, whatsappOptInSource: customer.whatsappOptInSource,
+      optedOut: customer.optedOut, lastVisit: customer.lastVisit,
+      totalVisits: customer.totalVisits, totalAppointments: customer.totalAppointments,
+      totalSpent: customer.totalSpent, tags: customer.tags, notes: customer.notes,
+      createdAt: customer.createdAt,
+    },
+    timezone: business.timezone || "Asia/Karachi",
+    currency: business.settings?.currency || "PKR",
+    upcomingBooking: bookingSummary(upcoming),
+    recentBookings: recent.map(bookingSummary),
+  };
 };
 
 export const updateCustomer = async (userId, customerId, updates) => {

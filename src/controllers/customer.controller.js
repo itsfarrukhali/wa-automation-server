@@ -76,3 +76,8 @@ export const getCustomerBookings = asyncHandler(async (req, res) => {
   );
   return ApiResponseUtil.success(res, result);
 });
+
+export const getInboxCustomerContext = asyncHandler(async (req, res) => {
+  const context = await CustomerService.getInboxCustomerContext(req.user.userId, req.params.customerId);
+  return ApiResponseUtil.success(res, context);
+});

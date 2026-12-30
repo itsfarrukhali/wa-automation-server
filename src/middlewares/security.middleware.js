@@ -1,6 +1,7 @@
 import crypto from "crypto";
 
 export const attachRequestId = (req, res, next) => {
+  req.receivedAt = Date.now();
   const incomingRequestId = req.headers["x-request-id"];
   const requestId =
     typeof incomingRequestId === "string" && incomingRequestId.trim()

@@ -1,0 +1,27 @@
+name: Staging smoke tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    env:
+      SMOKE_FRONTEND_URL: ${{ vars.STAGING_FRONTEND_URL }}
+      SMOKE_BACKEND_URL: ${{ vars.STAGING_BACKEND_URL }}
+      SMOKE_EMAIL: ${{ secrets.SMOKE_EMAIL }}
+      SMOKE_PASSWORD: ${{ secrets.SMOKE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - name: Check staging and authenticated endpoints
+        run: node scripts/smoke-production.js --staging

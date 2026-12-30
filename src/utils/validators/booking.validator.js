@@ -173,3 +173,10 @@ export const paymentValidator = [
     .isLength({ max: 100 })
     .withMessage("reference cannot exceed 100 characters"),
 ];
+
+export const refundValidator = [
+  body("amount").isFloat({ gt: 0, max: 1000000000 }).custom((value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value * 100 - Math.round(value * 100)) < 0.00001).withMessage("Refund must have at most two decimal places"),
+  body("method").isIn(PAYMENT_METHODS),
+  body("reason").trim().notEmpty().isLength({ max: 500 }),
+  body("requestId").isUUID(),
+];

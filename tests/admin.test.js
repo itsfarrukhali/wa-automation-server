@@ -123,11 +123,13 @@ describe("Admin Module", function () {
   // ─── DB lifecycle ──────────────────────────────────────────────────────────
 
   before(async () => {
+    if (mongoose.connection.readyState === 1) return;
     mongod = await MongoMemoryServer.create();
     await mongoose.connect(mongod.getUri());
   });
 
   after(async () => {
+    if (!mongod) return;
     await mongoose.disconnect();
     await mongod.stop();
   });

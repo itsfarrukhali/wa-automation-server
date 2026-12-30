@@ -261,6 +261,14 @@ export const reconnectWhatsApp = async (userId, data) => {
   if (!phoneNumberId || !wabaId || !accessToken) {
     throw new AppError("Phone Number ID, WhatsApp Business Account ID, and access token are required.", 422);
   }
+  const conflictingBusiness = await Business.exists({
+    _id: { $ne: business._id },
+    isActive: true,
+    "whatsapp.phoneNumberId": String(phoneNumberId),
+  });
+  if (conflictingBusiness) {
+    throw new AppError("This WhatsApp number is already connected to another business. Disconnect it there before connecting it here.", 409);
+  }
   const graphBase = `https://graph.facebook.com/${env.WHATSAPP_GRAPH_VERSION}`;
 
   const response = await fetch(

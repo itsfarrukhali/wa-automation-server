@@ -7,11 +7,14 @@ import request from "supertest";
 import app from "../app.js";
 import Business from "../src/models/business/business.model.js";
 import AutomationRule from "../src/models/automationRule.model.js";
+import Conversation from "../src/models/conversation.model.js";
 import Category from "../src/models/common/categorySchema.js";
 import Customer from "../src/models/customer.model.js";
 import MessageLog from "../src/models/messagelog.model.js";
 import User from "../src/models/user.model.js";
 import * as MessageService from "../src/services/message.service.js";
+import * as BusinessService from "../src/services/business.service.js";
+import * as ConversationService from "../src/services/conversation.service.js";
 import * as WebhookService from "../src/services/webhook.service.js";
 import { env } from "../src/lib/env.js";
 import {
@@ -138,6 +141,7 @@ before(async () => {
     { $set: { name: "salon", isActive: true } },
     { upsert: true, returnDocument: "after" },
   );
+  await Conversation.init();
 });
 
 after(async () => {
@@ -155,6 +159,7 @@ beforeEach(async () => {
     Customer.deleteMany({}),
     MessageLog.deleteMany({}),
     AutomationRule.deleteMany({}),
+    Conversation.deleteMany({}),
     User.deleteMany({}),
   ]);
   await Category.findOneAndUpdate(
@@ -164,7 +169,94 @@ beforeEach(async () => {
   );
 });
 
+describe("Conversation assignment and status", () => {
+  it("filters before limiting even when one conversation has a long history", async () => {
+    const { user, business, customer } = await seedBusinessContext();
+    const older = await Customer.create({ businessId: business._id, name: "Older Customer", phone: "+923009998888", whatsappOptIn: true });
+    await MessageLog.insertMany([
+      { businessId: business._id, customerId: older._id, type: "manual", direction: "out", contentType: "text", content: "Older", status: "sent", sentAt: new Date(Date.now() - 1000000) },
+      ...Array.from({ length: 110 }, (_, index) => ({ businessId: business._id, customerId: customer._id, type: "manual", direction: "out", contentType: "text", content: "Recent", status: "sent", sentAt: new Date(Date.now() - index * 1000) })),
+    ]);
+    await ConversationService.updateConversation(user._id.toString(), "owner", customer._id.toString(), { status: "resolved" });
+    const inbox = await MessageService.getInbox(user._id.toString(), { limit: 1, conversationStatus: "open" });
+    assert.equal(inbox.total, 1);
+    assert.equal(inbox.conversations[0].customer._id.toString(), older._id.toString());
+  });
+
+  it("defaults old conversations to open/unassigned and filters by state and assignee", async () => {
+    const { user, business, customer } = await seedBusinessContext();
+    const staff = await User.create({ email: "inbox-staff@test.com", username: "inboxstaff", password: "Password123!", name: "Inbox Staff", role: "staff", businessId: business._id, isEmailVerified: true, consentToDataProcessing: true });
+    await openCustomerServiceWindow({ business, customer });
+    const initial = await MessageService.getInbox(user._id.toString(), { conversationStatus: "open", assignment: "unassigned" });
+    assert.equal(initial.total, 1);
+    assert.equal(initial.conversations[0].conversation.status, "open");
+    assert.equal(initial.conversations[0].conversation.assignedTo, null);
+    await ConversationService.updateConversation(user._id.toString(), "owner", customer._id.toString(), { status: "pending", assignedTo: staff._id.toString() });
+    const mine = await MessageService.getInbox(staff._id.toString(), { conversationStatus: "pending", assignment: "mine" });
+    assert.equal(mine.total, 1);
+    assert.equal(mine.conversations[0].conversation.assignedTo.name, "Inbox Staff");
+    const thread = await MessageService.getConversationThread(user._id.toString(), customer._id.toString());
+    assert.equal(thread.conversation.status, "pending");
+    assert.equal(thread.conversation.assignedTo._id.toString(), staff._id.toString());
+    assert.equal((await MessageService.getInbox(user._id.toString(), { assignment: "unassigned" })).total, 0);
+  });
+
+  it("blocks staff assignment and cross-business assignees while allowing staff status changes", async () => {
+    const { user, business, customer } = await seedBusinessContext();
+    const other = await seedBusinessContext({ email: "foreign-owner@test.com", username: "foreignowner" });
+    const staff = await User.create({ email: "status-staff@test.com", username: "statusstaff", password: "Password123!", name: "Staff", role: "staff", businessId: business._id, isEmailVerified: true, consentToDataProcessing: true });
+    await assert.rejects(ConversationService.updateConversation(staff._id.toString(), "staff", customer._id.toString(), { assignedTo: staff._id.toString() }), /Only the business owner/);
+    await assert.rejects(ConversationService.updateConversation(user._id.toString(), "owner", customer._id.toString(), { assignedTo: other.user._id.toString() }), /active team member/);
+    await assert.rejects(ConversationService.updateConversation(other.user._id.toString(), "owner", customer._id.toString(), { status: "resolved" }), /Customer not found/);
+    const result = await ConversationService.updateConversation(staff._id.toString(), "staff", customer._id.toString(), { status: "resolved" });
+    assert.equal(result.status, "resolved");
+  });
+
+  it("exposes assignment and status changes through authenticated routes", async () => {
+    const { user, business, customer } = await seedBusinessContext();
+    const staff = await User.create({ email: "route-staff@test.com", username: "routestaff", password: "Password123!", name: "Route Staff", role: "staff", businessId: business._id, isEmailVerified: true, consentToDataProcessing: true });
+    const ownerToken = `Bearer ${user.generateAuthToken()}`;
+    const staffToken = `Bearer ${staff.generateAuthToken()}`;
+    const assignees = await request(app).get("/api/v1/messages/conversations/assignees").set("Authorization", ownerToken);
+    assert.equal(assignees.status, 200);
+    assert.ok(assignees.body.data.assignees.some((entry) => entry._id === staff._id.toString()));
+    assert.equal((await request(app).get("/api/v1/messages/conversations/assignees").set("Authorization", staffToken)).status, 403);
+    assert.equal((await request(app).patch(`/api/v1/messages/conversations/${customer._id}`).set("Authorization", staffToken).send({ assignedTo: staff._id.toString() })).status, 403);
+    const assigned = await request(app).patch(`/api/v1/messages/conversations/${customer._id}`).set("Authorization", ownerToken).send({ assignedTo: staff._id.toString() });
+    assert.equal(assigned.status, 200);
+    const status = await request(app).patch(`/api/v1/messages/conversations/${customer._id}`).set("Authorization", staffToken).send({ status: "resolved" });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.conversation.status, "resolved");
+    assert.equal((await request(app).patch(`/api/v1/messages/conversations/${customer._id}`).set("Authorization", staffToken).send({ status: "invalid" })).status, 422);
+  });
+
+  it("reopens a resolved conversation for a new inbound message, without changing its assignee", async () => {
+    const { user, customer } = await seedBusinessContext();
+    await ConversationService.updateConversation(user._id.toString(), "owner", customer._id.toString(), { status: "resolved", assignedTo: user._id.toString() });
+    const payload = sampleWebhookPayload();
+    const value = payload.entry[0].changes[0].value;
+    value.contacts[0].wa_id = "923001234567";
+    value.messages[0].from = "923001234567";
+    await WebhookService.processWhatsAppWebhook(payload);
+    const state = await MessageService.getConversationThread(user._id.toString(), customer._id.toString());
+    assert.equal(state.conversation.status, "open");
+    assert.equal(state.conversation.assignedTo._id.toString(), user._id.toString());
+  });
+});
+
 describe("MessageService.sendTextMessage", () => {
+  it("rejects connecting a phone number already used by another business", async () => {
+    await seedBusinessContext();
+    const { user } = await seedBusinessContext({ email: "second-owner@test.com", username: "secondowner" });
+    await assert.rejects(
+      () => BusinessService.reconnectWhatsApp(user._id.toString(), {
+        phoneNumberId: "phone-number-123",
+        wabaId: "waba-123",
+        accessToken: "unused-test-token",
+      }),
+      (error) => error.statusCode === 409,
+    );
+  });
   it("sends a WhatsApp text message and stores the provider message ID", async () => {
     const { user, business, customer } = await seedBusinessContext();
     await openCustomerServiceWindow({ business, customer });
@@ -537,6 +629,33 @@ describe("WebhookService", () => {
     assert.equal(updatedBusiness.whatsapp.webhookEvents[0].event, "inbound_message");
   });
 
+  it("opens an existing customer's text reply window after an inbound webhook", async () => {
+    const { user, customer } = await seedBusinessContext();
+    const payload = sampleWebhookPayload();
+    const value = payload.entry[0].changes[0].value;
+    value.contacts[0].wa_id = "923001234567";
+    value.messages[0].from = "923001234567";
+    value.messages[0].timestamp = String(Math.floor(Date.now() / 1000));
+
+    const before = await MessageService.getConversationThread(user._id.toString(), customer._id.toString());
+    assert.equal(before.customerServiceWindowOpen, false);
+    await WebhookService.processWhatsAppWebhook(payload);
+    const after = await MessageService.getConversationThread(user._id.toString(), customer._id.toString());
+    assert.equal(after.customerServiceWindowOpen, true);
+    assert.equal(after.messages[0].content, value.messages[0].text.body);
+
+    setWhatsAppFetchImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ messages: [{ id: "wamid.reply-test" }] }),
+    }));
+    const reply = await MessageService.sendTextMessage(user._id.toString(), {
+      customerId: customer._id.toString(),
+      text: "Thanks for your message",
+    });
+    assert.equal(reply.status, "sent");
+  });
+
   it("does not process the same inbound WhatsApp message twice", async () => {
     await seedBusinessContext();
     const payload = sampleWebhookPayload();
@@ -550,6 +669,43 @@ describe("WebhookService", () => {
       await MessageLog.countDocuments({ waMessageId: "wamid.inbound-1" }),
       1,
     );
+  });
+
+  it("rejects ambiguous inbound messages and routes statuses to the message owner", async () => {
+    const { user, business } = await seedBusinessContext();
+    const other = await Business.create({
+      name: "Other Business",
+      type: "salon",
+      ownerId: user._id,
+      whatsapp: { phoneNumberId: business.whatsapp.phoneNumberId },
+    });
+    const customer = await Customer.create({
+      businessId: other._id,
+      name: "Other Customer",
+      phone: "+923009998888",
+      whatsappOptIn: true,
+    });
+    await MessageLog.create({
+      businessId: other._id,
+      customerId: customer._id,
+      type: "manual",
+      direction: "out",
+      contentType: "text",
+      content: "Hello",
+      status: "sent",
+      waMessageId: "wamid.other-business-status",
+    });
+    const payload = sampleWebhookPayload();
+    const value = payload.entry[0].changes[0].value;
+    value.messages = [];
+    value.statuses = [{ id: "wamid.other-business-status", status: "delivered", timestamp: String(Math.floor(Date.now() / 1000)) }];
+    await WebhookService.processWhatsAppWebhook(payload);
+    const updatedOther = await Business.findById(other._id);
+    assert.equal(updatedOther.whatsapp.webhookEvents.at(-1).event, "status_update");
+    assert.equal((await MessageLog.findOne({ waMessageId: "wamid.other-business-status" })).status, "delivered");
+
+    await assert.rejects(() => WebhookService.processWhatsAppWebhook(sampleWebhookPayload()), /multiple businesses/);
+    assert.equal(await MessageLog.countDocuments({ waMessageId: "wamid.inbound-1" }), 0);
   });
 
   it("groups recent messages into an inbox conversation list", async () => {

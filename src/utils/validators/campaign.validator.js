@@ -51,6 +51,8 @@ export const validate = (req, res, next) => {
 };
 
 const targetValidator = [
+  body("target.labelId").optional({ nullable: true }).isMongoId().withMessage("Invalid campaign label ID"),
+  body("target.segmentId").optional({ nullable: true }).isMongoId().withMessage("Invalid campaign segment ID"),
   body("target.tags")
     .optional()
     .isArray()
@@ -212,6 +214,7 @@ export const previewCampaignValidator = [
 ];
 
 export const launchCampaignValidator = [
+  body("audienceHash").optional().isString().matches(/^[a-f0-9]{64}$/),
   ...campaignIdValidator,
   body("dryRun").optional().isBoolean().withMessage("dryRun must be boolean"),
   body("allowPartial")
@@ -251,4 +254,24 @@ export const analyticsValidator = [
     .optional()
     .isInt({ min: 1, max: 365 })
     .withMessage("days must be between 1 and 365"),
+];
+
+export const campaignReportValidator = [
+  ...campaignIdValidator,
+  query("page").optional().isInt({ min: 1, max: 100000 }),
+  query("limit").optional().isInt({ min: 1, max: 100 }),
+  query("status").optional().isIn(["all", "pending", "sent", "delivered", "read", "failed"]),
+];
+
+export const campaignOutcomesValidator = [
+  ...campaignIdValidator,
+  query("page").optional().isInt({ min: 1, max: 100000 }),
+  query("limit").optional().isInt({ min: 1, max: 100 }),
+  query("kind").optional().isIn(["replies", "bookings"]),
+];
+
+export const campaignCostValidator = [
+  ...campaignIdValidator,
+  body("amount").custom((value) => value === null || (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1000000000 && Math.abs(value * 100 - Math.round(value * 100)) < 0.00001)).withMessage("Cost must be a non-negative amount with at most two decimal places, or null"),
+  body("notes").optional().isString().isLength({ max: 500 }),
 ];

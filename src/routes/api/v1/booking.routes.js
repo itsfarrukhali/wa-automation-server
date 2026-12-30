@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   addPayment,
+  recordRefund,
   createBooking,
   deleteBooking,
   getBooking,
@@ -16,6 +17,7 @@ import {
   dailyScheduleValidator,
   listBookingsValidator,
   paymentValidator,
+  refundValidator,
   rescheduleValidator,
   statusValidator,
   updateBookingValidator,
@@ -23,6 +25,7 @@ import {
 } from "../../../utils/validators/booking.validator.js";
 import {
   requireStaff,
+  requireOwner,
   requireVerifiedEmail,
   verifyToken,
 } from "../../../middlewares/auth.middleware.js";
@@ -63,5 +66,6 @@ router.post(
   addPayment,
 );
 router.delete("/:bookingId", bookingIdValidator, validate, deleteBooking);
+router.post("/:bookingId/refunds", requireOwner, bookingIdValidator, refundValidator, validate, recordRefund);
 
 export default router;

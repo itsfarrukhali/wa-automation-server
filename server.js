@@ -7,6 +7,7 @@ import {
   stopSchedulerWorker,
 } from "./src/workers/scheduler.worker.js";
 import { closeRedis } from "./src/lib/redis.js";
+import { closeRealtimeBridge } from "./src/services/realtime.service.js";
 import * as Sentry from "@sentry/node";
 
 const PORT = env.PORT;
@@ -25,6 +26,7 @@ const startServer = async () => {
     const shutdown = (signal) => {
       console.log(`Received ${signal}. Shutting down...`);
       stopSchedulerWorker();
+      closeRealtimeBridge();
       server.close(async () => {
         await closeRedis();
         process.exit(0);

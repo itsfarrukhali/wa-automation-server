@@ -211,6 +211,8 @@ const campaignSchema = new mongoose.Schema(
 
     // Target Audience
     target: {
+      labelId: { type: mongoose.Schema.Types.ObjectId, ref: "CustomerLabel", default: null },
+      segmentId: { type: mongoose.Schema.Types.ObjectId, ref: "CustomerSegment", default: null },
       // Tag-based targeting
       tags: [
         {
@@ -275,18 +277,9 @@ const campaignSchema = new mongoose.Schema(
         enum: ["UTILITY", "MARKETING", "AUTHENTICATION"],
         default: "MARKETING",
       },
-      // Template components (header, body, footer, buttons)
-      components: [
-        {
-          type: {
-            type: String,
-            enum: ["HEADER", "BODY", "FOOTER", "BUTTONS"],
-          },
-          text: String,
-          format: String, // TEXT, IMAGE, VIDEO, DOCUMENT
-          example: mongoose.Schema.Types.Mixed,
-        },
-      ],
+      // Outgoing Meta components include parameters, sub_type and index.
+      // These are distinct from the approved template's component definitions.
+      components: [mongoose.Schema.Types.Mixed],
     },
 
     // Message Content (with variables)
@@ -357,6 +350,7 @@ const campaignSchema = new mongoose.Schema(
 
     // Execution tracking
     execution: {
+      sendMode: { type: String, enum: ["text", "template"] },
       startedAt: Date,
       completedAt: Date,
       duration: Number, // milliseconds
@@ -432,6 +426,13 @@ const campaignSchema = new mongoose.Schema(
     budget: {
       allocated: Number,
       spent: Number,
+    },
+    costRecord: {
+      amount: { type: Number, default: null, min: 0 },
+      currency: String,
+      notes: { type: String, maxlength: 500 },
+      updatedAt: Date,
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
     },
   },
   {
@@ -787,6 +788,7 @@ campaignSchema.methods.clone = function (newName = null) {
   delete cloned.messages;
   delete cloned.metrics;
   delete cloned.execution;
+  delete cloned.costRecord;
 
   cloned.name = newName || `${this.name} (Copy)`;
   cloned.status = "draft";

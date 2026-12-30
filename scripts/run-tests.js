@@ -30,6 +30,10 @@ const testEnv = {
 };
 
 const mochaBin = resolve("node_modules", "mocha", "bin", "mocha.js");
+const isolatedMongoArgs = process.env.ZARIO_TEST_MONGODB_URI
+  ? ["--require", resolve("tests", "isolated-mongo.hooks.js")]
+  : [];
+let failedSuites = 0;
 
 for (const testFile of testFiles) {
   console.log(`\n=== ${testFile.split(/[\\/]/).pop()} ===`);
@@ -38,9 +42,12 @@ for (const testFile of testFiles) {
     process.execPath,
     [
       mochaBin,
+      "--require",
+      resolve("tests", "qa.hooks.js"),
+      ...isolatedMongoArgs,
       "--experimental-vm-modules",
       "--timeout",
-      "15000",
+      isolatedMongoArgs.length ? "45000" : "15000",
       "--exit",
       testFile,
     ],
@@ -52,6 +59,10 @@ for (const testFile of testFiles) {
   );
 
   if (result.status !== 0) {
-    process.exit(result.status || 1);
+    failedSuites++;
+    if (result.error) console.error(result.error.message);
   }
 }
+
+console.log(`\n${testFiles.length - failedSuites}/${testFiles.length} test suites passed.`);
+process.exitCode = failedSuites ? 1 : 0;

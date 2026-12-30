@@ -1,4 +1,12 @@
 import mongoose from "mongoose";
+import { createHash } from "node:crypto";
+import { audienceFilter } from "./customerAudience.service.js";
+import { deliveryMetrics, summarizeCampaignMessages, withDeliveryMetrics } from "./campaignReporting.service.js";
+import { ATTRIBUTION_DAYS, listCampaignOutcomes, summarizeCampaignOutcomes, outcomeMetrics } from "./campaignAttribution.service.js";
+import { campaignFinance } from "./campaignFinance.service.js";
+import { isMoney, roundMoney } from "../utils/helpers/money.utils.js";
+import { redactSecretsFromText } from "../utils/security/redactSecrets.utils.js";
+import { buildMessageEventData, publishBusinessEvent } from "./realtime.service.js";
 import Business from "../models/business/business.model.js";
 import Campaign from "../models/campaign.model.js";
 import Customer from "../models/customer.model.js";
@@ -10,10 +18,38 @@ import {
   buildTemplatePayload,
   buildTextPayload,
   sendWhatsAppMessage,
+  normalizeWhatsAppPhone,
 } from "../utils/whatsapp/sendMessage.utils.js";
 
 const DEFAULT_LIMIT = 25;
 const MAX_CAMPAIGN_MESSAGE_LENGTH = 1024;
+const CUSTOMER_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+// Snapshot only approved template content; a campaign draft is never template content.
+const templateContent = (campaign, template) => {
+  const parts = (template?.components || []).filter((part) =>
+    ["HEADER", "BODY", "FOOTER"].includes(String(part.type).toUpperCase()) && part.text,
+  );
+  if (!parts.length) return `WhatsApp template: ${campaign.whatsappTemplate.templateName} (${campaign.whatsappTemplate.language || "en"})`;
+  return parts.map((part) => {
+    const supplied = (campaign.whatsappTemplate.components || []).find(
+      (item) => String(item.type).toUpperCase() === String(part.type).toUpperCase(),
+    );
+    return part.text.replace(/{{\s*([^{}]+?)\s*}}/g, (_match, key) => {
+      const parameters = supplied?.parameters || [];
+      const parameter = /^\d+$/.test(key) ? parameters[Number(key) - 1] : parameters.find((item) => item.parameter_name === key);
+      if (parameter?.type !== "text" || typeof parameter.text !== "string") {
+        throw new AppError("This template requires parameters. Configure its parameters or select a template without variables.", 422);
+      }
+      return parameter.text;
+    });
+  }).join("\n\n");
+};
+
+const hasOpenServiceWindow = (businessId, customerId) => MessageLog.exists({
+  businessId, customerId, direction: "in",
+  sentAt: { $gte: new Date(Date.now() - CUSTOMER_SERVICE_WINDOW_MS), $lte: new Date() },
+});
 const CAMPAIGN_TYPE_TO_MESSAGE_TYPE = {
   winback: "campaign_winback",
   birthday: "campaign_birthday",
@@ -66,7 +102,7 @@ const getRemainingMonthlyMessages = (business) => {
   return Math.max(limit - used, 0);
 };
 
-const buildTargetQuery = (businessId, target = {}) => {
+const buildTargetQuery = async (businessId, target = {}) => {
   const query = {
     businessId,
     status: "active",
@@ -74,6 +110,7 @@ const buildTargetQuery = (businessId, target = {}) => {
     whatsappOptIn: true,
     optedOut: false,
   };
+  Object.assign(query, await audienceFilter(businessId, target));
 
   const specificCustomers = target.specificCustomers || [];
   if (specificCustomers.length > 0) {
@@ -113,17 +150,24 @@ const buildTargetQuery = (businessId, target = {}) => {
   }
   if (filters.gender && filters.gender !== "all") query.gender = filters.gender;
   if (filters.city) {
-    query["address.city"] = new RegExp(`^${filters.city}$`, "i");
+    query["address.city"] = new RegExp(`^${String(filters.city).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
   }
 
   return query;
 };
 
 const findEligibleRecipients = async (businessId, target, limit = 5000) => {
-  return Customer.find(buildTargetQuery(businessId, target))
-    .sort({ "engagement.score": -1, updatedAt: -1 })
-    .limit(Number(limit))
+  const customers = await Customer.find(await buildTargetQuery(businessId, target))
+    .sort({ "engagement.score": -1, _id: 1 })
     .select("name phone whatsappNumber whatsappOptIn optedOut tags totalVisits totalSpent");
+  const seen = new Set();
+  const unique = customers.filter((customer) => {
+    const phone = normalizeWhatsAppPhone(customer.whatsappNumber || customer.phone);
+    if (!/^\d{10,15}$/.test(phone) || seen.has(phone)) return false;
+    seen.add(phone);
+    return true;
+  });
+  return unique.slice(0, Number(limit));
 };
 
 const personalize = (template, customer, business) => {
@@ -170,6 +214,7 @@ const createCampaignMessageLog = async ({
             name: campaign.whatsappTemplate?.templateName,
             language: campaign.whatsappTemplate?.language || "en",
             components: campaign.whatsappTemplate?.components || [],
+            contentVerified: true,
           }
         : undefined,
     status: "pending",
@@ -202,7 +247,7 @@ export const listCampaigns = async (
   ]);
 
   return {
-    campaigns,
+    campaigns: await withDeliveryMetrics(business._id, campaigns, business.settings?.currency || "PKR"),
     pagination: {
       page: safePage,
       limit: safeLimit,
@@ -226,9 +271,7 @@ export const createCampaign = async (userId, data) => {
   }
 
   const recipients = await findEligibleRecipients(business._id, data.target, 1);
-  const estimatedRecipients = await Customer.countDocuments(
-    buildTargetQuery(business._id, data.target),
-  );
+  const estimatedRecipients = (await findEligibleRecipients(business._id, data.target, Infinity)).length;
 
   const campaign = await Campaign.create({
     businessId: business._id,
@@ -282,7 +325,7 @@ export const previewCampaignRecipients = async (
 
   const [recipients, total] = await Promise.all([
     findEligibleRecipients(business._id, targetConfig, limit),
-    Customer.countDocuments(buildTargetQuery(business._id, targetConfig)),
+    findEligibleRecipients(business._id, targetConfig, Infinity).then((items) => items.length),
   ]);
 
   return {
@@ -300,7 +343,54 @@ export const previewCampaignRecipients = async (
 
 export const getCampaign = async (userId, campaignId) => {
   const business = await getMyBusiness(userId);
-  return getCampaignForBusiness(business._id, campaignId);
+  const campaign = await getCampaignForBusiness(business._id, campaignId);
+  return (await withDeliveryMetrics(business._id, [campaign], business.settings?.currency || "PKR"))[0];
+};
+
+export const getCampaignReport = async (userId, campaignId, { page = 1, limit = 20, status = "all" } = {}) => {
+  const business = await getMyBusiness(userId);
+  const campaign = await getCampaignForBusiness(business._id, campaignId);
+  const match = { businessId: business._id, campaignId: campaign._id, direction: "out" };
+  if (status !== "all") match.status = status === "failed" ? { $in: ["failed", "bounced"] } : status;
+  const safePage = Math.max(1, Number(page));
+  const safeLimit = Math.min(100, Math.max(1, Number(limit)));
+  const [messages, total, enriched] = await Promise.all([
+    MessageLog.find(match).sort({ createdAt: -1, _id: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).select("customerId waCustomerPhone status waMessageId sentAt deliveredAt readAt failedAt createdAt errorCode errorMessage failureReason").populate({ path: "customerId", match: { businessId: business._id }, select: "name" }).lean(),
+    MessageLog.countDocuments(match),
+    withDeliveryMetrics(business._id, [campaign], business.settings?.currency || "PKR"),
+  ]);
+  return {
+    attributionDays: ATTRIBUTION_DAYS,
+    finance: enriched[0].finance,
+    metrics: enriched[0].metrics,
+    messages: messages.map((message) => ({
+      _id: message._id, customerId: message.customerId?._id || null,
+      customerName: message.customerId?.name || "Unavailable customer",
+      phone: message.waCustomerPhone || "Unavailable number", status: message.status,
+      sentAt: message.sentAt, deliveredAt: message.deliveredAt, readAt: message.readAt,
+      failedAt: message.failedAt, createdAt: message.createdAt,
+      errorCode: message.errorCode,
+      failureReason: ["failed", "bounced"].includes(message.status) ? redactSecretsFromText(message.failureReason || message.errorMessage || "No failure reason was provided by WhatsApp.").slice(0, 1000) : undefined,
+    })),
+    pagination: { page: safePage, limit: safeLimit, total, pages: Math.ceil(total / safeLimit) },
+  };
+};
+
+export const getCampaignOutcomes = async (userId, campaignId, options = {}) => {
+  const business = await getMyBusiness(userId);
+  const campaign = await getCampaignForBusiness(business._id, campaignId);
+  return listCampaignOutcomes(business._id, campaign._id, {
+    kind: options.kind || "replies", page: Math.max(1, Number(options.page) || 1), limit: Math.min(100, Math.max(1, Number(options.limit) || 10)),
+  });
+};
+
+export const recordCampaignCost = async (userId, campaignId, { amount, notes = "" }) => {
+  if (amount !== null && !isMoney(amount)) throw new AppError("Cost must be a non-negative amount with at most two decimal places, or null to clear it.", 422);
+  if (typeof notes !== "string" || notes.length > 500) throw new AppError("Cost notes cannot exceed 500 characters.", 422);
+  const business = await getMyBusiness(userId);
+  const campaign = await getCampaignForBusiness(business._id, campaignId);
+  await Campaign.updateOne({ _id: campaign._id, businessId: business._id }, { $set: { costRecord: { amount, notes: notes.trim(), currency: business.settings?.currency || "PKR", updatedAt: new Date(), updatedBy: userId } } }, { runValidators: true });
+  return getCampaign(userId, campaignId);
 };
 
 export const updateCampaign = async (userId, campaignId, data) => {
@@ -331,9 +421,7 @@ export const updateCampaign = async (userId, campaignId, data) => {
   }
 
   if (data.target !== undefined) {
-    const estimatedRecipients = await Customer.countDocuments(
-      buildTargetQuery(business._id, data.target),
-    );
+    const estimatedRecipients = (await findEligibleRecipients(business._id, data.target, Infinity)).length;
     campaign.target.estimatedRecipients = estimatedRecipients;
     campaign.metrics.totalTargeted = estimatedRecipients;
     campaign.metrics.eligibleRecipients = estimatedRecipients;
@@ -349,19 +437,21 @@ export const updateCampaign = async (userId, campaignId, data) => {
 export const launchCampaign = async (
   userId,
   campaignId,
-  { dryRun = false, sendMode = "text", allowPartial = false, limit } = {},
+  { dryRun = false, sendMode = "text", allowPartial = false, limit, audienceHash } = {},
 ) => {
   const business = await getBusinessWithSecrets(userId);
   const campaign = await getCampaignForBusiness(business._id, campaignId);
+  if (!["text", "template"].includes(sendMode)) throw new AppError("Invalid campaign send mode.", 422);
 
-  if (["completed", "cancelled", "failed"].includes(campaign.status)) {
+  if (!["draft", "scheduled"].includes(campaign.status)) {
     throw new AppError(`Cannot launch a ${campaign.status} campaign.`, 409);
   }
 
+  let approvedContent;
   if (sendMode === "template") {
     const templateName = campaign.whatsappTemplate?.templateName;
     const selectedTemplate = business.whatsapp?.templates?.find(
-      (template) => template.name === templateName,
+      (template) => template.name === templateName && template.language === (campaign.whatsappTemplate?.language || "en"),
     );
     if (!templateName || selectedTemplate?.status !== "APPROVED") {
       throw new AppError(
@@ -369,16 +459,30 @@ export const launchCampaign = async (
         422,
       );
     }
+    approvedContent = templateContent(campaign, selectedTemplate);
   }
 
   const recipients = await findEligibleRecipients(
     business._id,
     campaign.target,
-    limit || 5000,
+    limit || 5001,
   );
+  if (recipients.length > 5000) throw new AppError("This campaign exceeds 5,000 recipients. Narrow the audience before launching.", 422);
+  const currentHash = createHash("sha256").update(JSON.stringify({ updatedAt: campaign.updatedAt, sendMode, approvedContent, components: campaign.whatsappTemplate?.components, quota: [business.plan?.limits?.monthlyMessages, business.plan?.usage?.messagesThisMonth], recipients: recipients.map((customer) => [String(customer._id), customer.name, normalizeWhatsAppPhone(customer.whatsappNumber || customer.phone)]) })).digest("hex");
+  if (audienceHash && audienceHash !== currentHash) throw new AppError("Campaign or audience changed. Preview the launch again before sending.", 409);
 
   if (recipients.length === 0) {
     throw new AppError("No eligible opted-in recipients found for this campaign.", 422);
+  }
+
+  if (sendMode === "text") {
+    const openCustomerIds = await MessageLog.distinct("customerId", {
+      businessId: business._id, customerId: { $in: recipients.map((customer) => customer._id) },
+      direction: "in", sentAt: { $gte: new Date(Date.now() - CUSTOMER_SERVICE_WINDOW_MS), $lte: new Date() },
+    });
+    const open = new Set(openCustomerIds.map(String));
+    const closed = recipients.filter((customer) => !open.has(String(customer._id))).length;
+    if (closed) throw new AppError(`${closed} recipient(s) have no open 24-hour customer service window. Use an approved template or narrow the audience to customers who messaged you in the last 24 hours. No messages were sent.`, 422);
   }
 
   const remainingMessages = getRemainingMonthlyMessages(business);
@@ -394,12 +498,13 @@ export const launchCampaign = async (
     customerId: customer._id,
     name: customer.name,
     phone: customer.whatsappNumber || customer.phone,
-    message: personalize(campaign.message, customer, business),
+    message: sendMode === "template" ? approvedContent : personalize(campaign.message, customer, business),
   }));
 
   if (dryRun === true || dryRun === "true") {
     return {
       dryRun: true,
+      audienceHash: currentHash,
       totalEligible: recipients.length,
       sendable: sendableRecipients.length,
       skippedForLimit: recipients.length - sendableRecipients.length,
@@ -408,16 +513,29 @@ export const launchCampaign = async (
   }
 
   const credentials = resolveWhatsAppMessagingCredentials(business);
+  if (await MessageLog.exists({ businessId: business._id, campaignId: campaign._id, direction: "out" })) throw new AppError("This campaign already attempted delivery. Clone it to review and send a new campaign.", 409);
+  const claim = await Campaign.updateOne({ _id: campaign._id, businessId: business._id, status: campaign.status, updatedAt: campaign.updatedAt }, { $set: { status: "sending", "execution.startedAt": new Date() } });
+  if (!claim.modifiedCount) throw new AppError("Campaign changed or is already launching. Refresh its details.", 409);
   campaign.status = "sending";
   campaign.execution.startedAt = new Date();
+  campaign.execution.sendMode = sendMode;
   campaign.metrics.totalTargeted = recipients.length;
   campaign.metrics.eligibleRecipients = recipients.length;
   campaign.messages = [];
 
   const results = [];
+  const eligibilityQuery = await buildTargetQuery(business._id, campaign.target);
 
   for (const customer of sendableRecipients) {
-    const text = personalize(campaign.message, customer, business);
+    if (!await Customer.exists({ $and: [eligibilityQuery, { _id: customer._id }] })) {
+      results.push({ customerId: customer._id, action: "skipped", reason: "Customer is no longer eligible." });
+      continue;
+    }
+    if (sendMode === "text" && !await hasOpenServiceWindow(business._id, customer._id)) {
+      results.push({ customerId: customer._id, action: "skipped", reason: "The 24-hour customer service window expired." });
+      continue;
+    }
+    const text = sendMode === "template" ? approvedContent : personalize(campaign.message, customer, business);
     const recipient = customer.whatsappNumber || customer.phone;
     const contentType = sendMode === "template" ? "template" : "text";
     const log = await createCampaignMessageLog({
@@ -428,8 +546,10 @@ export const launchCampaign = async (
       content: text,
       contentType,
     });
+    publishBusinessEvent(business._id, "message.created", buildMessageEventData(log));
 
     campaign.addMessage(customer._id, recipient, customer.name);
+    campaign.messages.find((item) => String(item.customerId) === String(customer._id)).personalizedMessage = text;
 
     try {
       const response = await sendWhatsAppMessage({
@@ -450,6 +570,7 @@ export const launchCampaign = async (
       log.status = "sent";
       log.sentAt = new Date();
       await log.save();
+      publishBusinessEvent(business._id, "message.updated", buildMessageEventData(log));
 
       const campaignMessage = campaign.messages.find(
         (item) => item.customerId.toString() === customer._id.toString(),
@@ -486,6 +607,7 @@ export const launchCampaign = async (
       log.errorMessage = error.message;
       log.failureReason = error.message;
       await log.save();
+      publishBusinessEvent(business._id, "message.updated", buildMessageEventData(log));
 
       const campaignMessage = campaign.messages.find(
         (item) => item.customerId.toString() === customer._id.toString(),
@@ -571,21 +693,23 @@ export const getCampaignAnalytics = async (userId, { days = 30 } = {}) => {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - Number(days));
 
-  const campaigns = await Campaign.find({
-    businessId: business._id,
-    createdAt: { $gte: startDate },
+  // The reporting period follows attempted messages, even for older campaigns.
+  const counts = await summarizeCampaignMessages({ businessId: business._id, createdAt: { $gte: startDate } });
+  const outcomes = await summarizeCampaignOutcomes({ businessId: business._id, campaignId: { $ne: null }, createdAt: { $gte: startDate } });
+  const campaigns = await Campaign.find({ businessId: business._id, _id: { $in: [...counts.keys()] } }).lean();
+  const lifetimeCounts = await summarizeCampaignMessages({ businessId: business._id, campaignId: { $in: campaigns.map((campaign) => campaign._id) } });
+  const currency = business.settings?.currency || "PKR";
+  const periodReports = campaigns.map((campaign) => {
+    const metrics = { ...campaign.metrics, ...deliveryMetrics(counts.get(String(campaign._id))), ...outcomeMetrics(outcomes.get(String(campaign._id))) };
+    const complete = metrics.attempted === lifetimeCounts.get(String(campaign._id))?.attempted;
+    const finance = campaignFinance(metrics, campaign, currency, complete);
+    return { ...campaign, metrics: { ...metrics, cost: finance.cost, roi: finance.roi }, finance };
   });
-
-  const totals = campaigns.reduce(
+  const totals = [...counts.values()].reduce(
     (acc, campaign) => {
       acc.campaigns += 1;
-      acc.targeted += campaign.metrics?.totalTargeted || 0;
-      acc.sent += campaign.metrics?.sent || 0;
-      acc.delivered += campaign.metrics?.delivered || 0;
-      acc.read += campaign.metrics?.read || 0;
-      acc.failed += campaign.metrics?.failed || 0;
-      acc.revenue += campaign.metrics?.revenue || 0;
-      acc.cost += campaign.metrics?.cost || 0;
+      acc.targeted += campaign.attempted;
+      for (const key of ["attempted", "sent", "delivered", "read", "failed", "pending"]) acc[key] += campaign[key];
       return acc;
     },
     {
@@ -597,23 +721,42 @@ export const getCampaignAnalytics = async (userId, { days = 30 } = {}) => {
       failed: 0,
       revenue: 0,
       cost: 0,
+      attempted: 0,
+      pending: 0,
+      recipientsReached: 0, responded: 0, replyMessages: 0, appointmentsBooked: 0, convertedCustomers: 0, completedBookings: 0,
+      bookedValue: 0, grossReceived: 0, refunds: 0, outstanding: 0, excludedReceipts: 0,
     },
   );
+  for (const row of outcomes.values()) {
+    for (const key of ["recipientsReached", "responded", "replyMessages", "appointmentsBooked", "convertedCustomers", "completedBookings", "bookedValue", "grossReceived", "refunds", "revenue", "outstanding", "excludedReceipts"]) totals[key] += row[key];
+  }
+  for (const key of ["bookedValue", "grossReceived", "refunds", "revenue", "outstanding", "excludedReceipts"]) totals[key] = roundMoney(totals[key]);
+  const unavailableCosts = periodReports.filter((campaign) => campaign.finance.cost === null);
+  totals.knownCost = roundMoney(periodReports.reduce((sum, campaign) => sum + (campaign.finance.cost || 0), 0));
+  totals.cost = unavailableCosts.length ? null : totals.knownCost;
+  totals.netAfterCampaignCost = totals.cost === null ? null : roundMoney(totals.revenue - totals.cost);
 
   return {
     days: Number(days),
+    currency,
+    unavailableCostCampaigns: unavailableCosts.length,
+    partialPeriodCostCampaigns: unavailableCosts.filter((campaign) => campaign.finance.costStatus === "partial_period").length,
+    attributionDays: ATTRIBUTION_DAYS,
     totals,
     rates: {
       deliveryRate: totals.sent ? (totals.delivered / totals.sent) * 100 : 0,
       readRate: totals.sent ? (totals.read / totals.sent) * 100 : 0,
-      failureRate: totals.sent ? (totals.failed / totals.sent) * 100 : 0,
+      failureRate: totals.attempted ? (totals.failed / totals.attempted) * 100 : 0,
+      responseRate: totals.recipientsReached ? totals.responded / totals.recipientsReached * 100 : 0,
+      conversionRate: totals.recipientsReached ? totals.convertedCustomers / totals.recipientsReached * 100 : 0,
+      roi: totals.cost !== null && totals.cost > 0 ? roundMoney((totals.revenue - totals.cost) / totals.cost * 100) : null,
     },
     byStatus: campaigns.reduce((acc, campaign) => {
       acc[campaign.status] = (acc[campaign.status] || 0) + 1;
       return acc;
     }, {}),
     bestPerforming:
-      campaigns
+      periodReports
         .slice()
         .sort((a, b) => (b.metrics?.readRate || 0) - (a.metrics?.readRate || 0))[0] ||
       null,

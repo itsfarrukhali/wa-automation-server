@@ -24,5 +24,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      - name: Install smoke dependencies
+        run: npm ci --omit=dev --no-audit --no-fund
       - name: Run production smoke tests
         run: node scripts/smoke-production.js

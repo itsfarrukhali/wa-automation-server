@@ -94,6 +94,8 @@ export const listMessagesValidator = [
 ];
 
 export const inboxValidator = [
+  query("conversationStatus").optional().isIn(["all", "open", "pending", "resolved"]),
+  query("assignment").optional().isIn(["all", "mine", "unassigned"]),
   query("limit")
     .optional()
     .isInt({ min: 1, max: 100 })

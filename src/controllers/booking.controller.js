@@ -87,6 +87,10 @@ export const addPayment = asyncHandler(async (req, res) => {
   );
 });
 
+export const recordRefund = asyncHandler(async (req, res) => {
+  return ApiResponseUtil.success(res, { booking: await BookingService.recordRefund(req.user.userId, req.params.bookingId, req.body) }, "Refund recorded successfully");
+});
+
 export const deleteBooking = asyncHandler(async (req, res) => {
   const result = await BookingService.deleteBooking(
     req.user.userId,

@@ -196,6 +196,7 @@ const messageLogSchema = new mongoose.Schema(
     // WhatsApp Template (if used)
     template: {
       name: String,
+      contentVerified: Boolean,
       language: String,
       components: [mongoose.Schema.Types.Mixed],
       namespace: String, // For Meta template namespace
@@ -449,6 +450,8 @@ messageLogSchema.index(
 
 // Text search for content
 messageLogSchema.index({ content: "text" }, { name: "message_search" });
+messageLogSchema.index({ businessId: 1, campaignId: 1, direction: 1, status: 1, createdAt: -1 });
+messageLogSchema.index({ businessId: 1, direction: 1, createdAt: -1 });
 
 // MIDDLEWARE
 
@@ -511,14 +514,8 @@ messageLogSchema.post("save", async function (doc) {
       },
     });
 
-    // Update campaign metrics if applicable
-    if (this.campaignId) {
-      await mongoose.model("Campaign").findByIdAndUpdate(this.campaignId, {
-        $inc: {
-          [`metrics.${this.status}`]: 1,
-        },
-      });
-    }
+    // Campaign delivery reporting is derived from message logs. Incrementing
+    // on every save inflated counters when metadata or receipts were saved.
 
     // Trigger webhook for inbound messages
     if (this.direction === "in" && this.isNew) {
@@ -607,24 +604,27 @@ messageLogSchema.methods.addReaction = async function (emoji, reactedBy) {
 // Update from WhatsApp webhook
 messageLogSchema.methods.updateFromWebhook = async function (webhookData) {
   const { status, timestamp, error } = webhookData;
-
-  this.status = status;
-
+  const seconds = Number(timestamp);
+  const at = Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : new Date();
+  const fields = { status };
+  const timestampField = { sent: "sentAt", delivered: "deliveredAt", read: "readAt", failed: "failedAt" }[status];
+  if (timestampField) fields[timestampField] = at;
+  if (status === "read" && !this.deliveredAt) fields.deliveredAt = at;
   if (error) {
-    this.errorCode = error.code;
-    this.errorMessage = error.message;
-    this.failureReason = error.message;
+    fields.errorCode = String(error.code || "");
+    fields.errorMessage = error.message;
+    fields.failureReason = [error.message, error.error_data?.details].filter(Boolean).filter((value, index, all) => all.indexOf(value) === index).join(" — ");
   }
-
-  // Add to status history
-  this.statusHistory = this.statusHistory || [];
-  this.statusHistory.push({
-    status,
-    timestamp: new Date(timestamp * 1000),
-    details: error?.message,
-  });
-
-  return this.save();
+  // Compare-and-set prevents simultaneous duplicate/stale receipts from
+  // overwriting a newer status or adding duplicate history records.
+  const updated = await this.constructor.findOneAndUpdate(
+    { _id: this._id, businessId: this.businessId, status: this.status },
+    { $set: fields, $push: { statusHistory: { status, timestamp: at, details: error?.message } } },
+    { returnDocument: "after", runValidators: true },
+  );
+  if (!updated) return null;
+  this.set(updated.toObject());
+  return this;
 };
 
 // Retry failed message

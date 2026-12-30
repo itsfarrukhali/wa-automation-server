@@ -199,6 +199,7 @@ const customerSchema = new mongoose.Schema(
       index: true,
     },
     segments: [segmentSchema],
+    labelIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "CustomerLabel" }],
 
     // Visit & Spend Metrics
     lastVisit: {
