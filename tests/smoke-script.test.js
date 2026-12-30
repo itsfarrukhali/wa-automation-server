@@ -73,10 +73,15 @@ describe("Staging smoke runner", () => {
         return json(200, { success: true });
       }
       if (req.url === "/api/v1/auth/me") return req.headers.authorization === "Bearer renewed-access"
-        ? json(200, { data: { user: { role: "owner" } } }) : json(401, { success: false });
+        ? json(200, { data: { user: { id: "qa-owner", role: "owner", isEmailVerified: true } } }) : json(401, { success: false });
       if (req.url === "/api/v1/business/whatsapp/status") return json(200, { data: { health: "healthy", tokenValid: true } });
       if (req.url === "/api/v1/whatsapp/templates") return json(200, { data: { templates: [] } });
       if (req.url.startsWith("/api/v1/messages/inbox")) return json(200, { data: { conversations: [] } });
+      for (const collection of ["customers", "bookings", "services", "campaigns"]) {
+        if (req.url.startsWith(`/api/v1/${collection}?`)) return json(200, { data: { [collection]: [] } });
+      }
+      if (req.url === "/api/v1/business/onboarding/status") return json(200, { data: { onboardingComplete: false } });
+      if (req.url.startsWith("/api/v1/admin/users")) return json(403, { success: false });
       if (req.url.startsWith("/api/")) return json(404, { success: false });
       res.writeHead(200, { "content-type": "text/html" });
       res.end('<html>Zario Login Privacy Data Deletion<script src="/_next/static/qa.js"></script></html>');
@@ -85,9 +90,13 @@ describe("Staging smoke runner", () => {
     try {
       const origin = `http://127.0.0.1:${server.address().port}`;
       const result = await run({ SMOKE_FRONTEND_URL: origin, SMOKE_BACKEND_URL: origin });
-      assert.match(result.stdout, /19 passed, 0 failed, 0 skipped/);
+      assert.match(result.stdout, /20 passed, 0 failed, 0 skipped/);
       assert.equal(calls.filter((call) => call.path === "/api/v1/auth/refresh").length, 2);
       assert.equal(calls.at(-1).cookie, undefined);
+      calls.length = 0;
+      const application = await run({ SMOKE_FRONTEND_URL: origin, SMOKE_BACKEND_URL: origin }, ["--staging", "--app-only"]);
+      assert.match(application.stdout, /24 passed, 0 failed, 2 skipped/);
+      assert.equal(calls.some((call) => call.path.includes("whatsapp")), false);
     } finally {
       await new Promise((resolveClose) => server.close(resolveClose));
     }

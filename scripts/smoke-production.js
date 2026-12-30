@@ -6,6 +6,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const BACKEND_WAKE_TIMEOUT_MS = 90_000;
 
 const staging = process.argv.includes("--staging");
+const appOnly = process.argv.includes("--app-only");
+if (appOnly && !staging) throw new Error("Application-only smoke is restricted to explicit staging targets");
 if (staging) {
   for (const name of ["SMOKE_FRONTEND_URL", "SMOKE_BACKEND_URL", "SMOKE_EMAIL", "SMOKE_PASSWORD"]) {
     if (!process.env[name]?.trim()) throw new Error(`Staging smoke requires ${name}`);
@@ -231,9 +233,11 @@ const authenticatedChecks = async () => {
   let accessToken;
   let refreshCookie;
   let authenticatedRole;
+  let authenticatedUserId;
+  const sessionApiUrl = `${frontendUrl}/api/v1`;
 
   await runCheck("Account login", async () => {
-    const result = await request(`${apiUrl}/auth/login`, {
+    const result = await request(`${sessionApiUrl}/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: smokeEmail, password: smokePassword }),
@@ -242,6 +246,11 @@ const authenticatedChecks = async () => {
     accessToken = result.json?.data?.accessToken;
     if (!accessToken) throw new Error("Login response did not include an access token");
     refreshCookie = extractCookie(result.response.headers.get("set-cookie"));
+    const cookieHeader = result.response.headers.get("set-cookie") || "";
+    if (!/;\s*httponly/i.test(cookieHeader)) throw new Error("Login refresh cookie must be HttpOnly");
+    if (new URL(frontendUrl).protocol === "https:" && !/;\s*secure/i.test(cookieHeader)) {
+      throw new Error("HTTPS login refresh cookie must be Secure");
+    }
     return `authenticated (${result.durationMs}ms)`;
   });
 
@@ -250,7 +259,7 @@ const authenticatedChecks = async () => {
 
   await runCheck("Refresh session", async () => {
     if (!refreshCookie) throw new Error("Login did not set a refresh cookie");
-    const result = await request(`${apiUrl}/auth/refresh`, {
+    const result = await request(`${sessionApiUrl}/auth/refresh`, {
       method: "POST",
       headers: { Cookie: refreshCookie },
     });
@@ -268,10 +277,25 @@ const authenticatedChecks = async () => {
     expectStatus(result.response.status, 200, "Authenticated /auth/me");
     if (!result.json?.data?.user) throw new Error("Authenticated user payload is missing");
     authenticatedRole = result.json.data.user.role;
+    authenticatedUserId = result.json.data.user.id;
+    if (!authenticatedUserId || result.json.data.user.isEmailVerified !== true) {
+      throw new Error("Smoke account must have a verified email and a valid user identity");
+    }
     return `user session is valid (role=${authenticatedRole || "unknown"})`;
   });
 
-  if (authenticatedRole === "owner") {
+  await runCheck("Frontend signed-in API", async () => {
+    const result = await request(`${sessionApiUrl}/auth/me`, { headers: authHeaders });
+    expectStatus(result.response.status, 200, "Frontend signed-in API");
+    if (!authenticatedUserId || result.json?.data?.user?.id !== authenticatedUserId) {
+      throw new Error("Frontend proxy and backend did not return the same signed-in account");
+    }
+    return "frontend proxy routes the authenticated account to the staging backend";
+  });
+
+  if (appOnly) {
+    record("WhatsApp connection", "SKIP", 0, "Application-only run; verify live WhatsApp separately");
+  } else if (authenticatedRole === "owner") {
     await runCheck("WhatsApp connection", async () => {
       const result = await request(`${apiUrl}/business/whatsapp/status`, {
         headers: authHeaders,
@@ -294,7 +318,8 @@ const authenticatedChecks = async () => {
     );
   }
 
-  await runCheck("WhatsApp templates", async () => {
+  if (appOnly) record("WhatsApp templates", "SKIP", 0, "Application-only run; provider connection is separate");
+  else await runCheck("WhatsApp templates", async () => {
     const result = await request(`${apiUrl}/whatsapp/templates`, {
       headers: authHeaders,
     });
@@ -316,8 +341,32 @@ const authenticatedChecks = async () => {
     return "inbox payload is valid";
   });
 
+  if (appOnly) {
+    for (const collection of ["customers", "bookings", "services", ...(authenticatedRole === "owner" ? ["campaigns"] : [])]) {
+      await runCheck(`${collection} read`, async () => {
+        const result = await request(`${apiUrl}/${collection}?limit=1`, { headers: authHeaders });
+        expectStatus(result.response.status, 200, collection);
+        if (!Array.isArray(result.json?.data?.[collection])) throw new Error(`${collection} list payload is missing`);
+        return "authenticated list payload is valid";
+      });
+    }
+    await runCheck("Onboarding status", async () => {
+      const result = await request(`${apiUrl}/business/onboarding/status`, { headers: authHeaders });
+      expectStatus(result.response.status, 200, "Onboarding status");
+      if (typeof result.json?.data?.onboardingComplete !== "boolean") throw new Error("Onboarding payload is missing");
+      return result.json.data.onboardingComplete ? "complete" : "pending; onboarding acceptance remains open";
+    });
+    if (["owner", "staff"].includes(authenticatedRole)) {
+      await runCheck("Platform admin guard", async () => {
+        const result = await request(`${apiUrl}/admin/users?limit=1`, { headers: authHeaders });
+        expectStatus(result.response.status, 403, "Platform admin guard");
+        return "business account cannot access platform administration";
+      });
+    }
+  }
+
   await runCheck("Smoke session cleanup", async () => {
-    const result = await request(`${apiUrl}/auth/logout`, {
+    const result = await request(`${sessionApiUrl}/auth/logout`, {
       method: "POST",
       headers: {
         ...authHeaders,
@@ -329,7 +378,7 @@ const authenticatedChecks = async () => {
     if (!/expires=Thu, 01 Jan 1970|max-age=0/i.test(clearedCookie)) {
       throw new Error("Logout did not expire the refresh cookie");
     }
-    const afterLogout = await request(`${apiUrl}/auth/refresh`, { method: "POST" });
+    const afterLogout = await request(`${sessionApiUrl}/auth/refresh`, { method: "POST" });
     expectStatus(afterLogout.response.status, 401, "Refresh without a session cookie");
     return "temporary login session removed";
   });
