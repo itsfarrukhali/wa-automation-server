@@ -38,8 +38,8 @@ const startServer = async () => {
       logger,
     });
 
-    process.once("SIGINT", () => shutdown("SIGINT"));
-    process.once("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
   } catch (err) {
     Sentry.captureException(err);
     await Sentry.flush(2_000);
