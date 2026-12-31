@@ -49,12 +49,14 @@ The initial staging rollout of `32d5f67` (`dep-dcr4bcbtqb8s738cdr0g`) became liv
 
 The replacement `97e7c4d` (`dep-dcr4cn2vcj2c73a8vv40`) is live. All five operational checks passed again, with three readiness observations of 215/227/216ms, followed by 26 signed-in application checks passing (zero failures; two provider checks explicitly skipped). QA sessions were logged out. The worker remains disabled and idle. Production and service plans are unchanged.
 
-Hosted graceful-exit acceptance is still open: no `shutdown_started`/`shutdown_complete` marker was found for the retiring staging instance in the available Render logs. This does not establish that the npm wrapper caused the missing marker, and successful replacement readiness is not substituted for that evidence. A staging-only direct-Node start command is prepared to remove the wrapper from signal delivery.
+The earlier npm-started instance had no `shutdown_started`/`shutdown_complete` marker in the available Render logs. That absence alone did not establish its cause. The approved direct-Node command removes the wrapper from signal delivery; the subsequent hosted drill below positively observed both markers.
 
-### Reviewed pending start-command plan
+### Reviewed Free start-command change
 
 - Source commit: `3d7596f`; Blueprint `exs-dcqjms942hec73bv6410`, sync `exe-dcr4ern40ujc73e8l0lg`.
 - [Reviewed Render plan](https://dashboard.render.com/blueprint/exs-dcqjms942hec73bv6410/sync/exe-dcr4ern40ujc73e8l0lg).
 - Exactly one action: staging API `UpdateStartCommand`, from `npm start` to `exec node --import ./instrument.js server.js`.
 - No added/deleted resources, plan changes, environment-variable changes, required manual secrets or production changes.
-- Applying the reviewed plan awaits user confirmation because the Blueprint tool explicitly requires it. It has not been applied. After approval, wait for the resulting deploy to become live, confirm the effective command and readiness, then perform the bounded retirement/log check and record its result.
+- The project owner explicitly approved applying/testing this change on the existing Free plan. The service API confirms the direct-Node command with `plan=free`. Blueprint-triggered deploy `dep-dcr4fq6c6qcc738efesg` became live using source `6777869` (later changes from the reviewed source are docs only), and all five operational probes passed. The exact source also passed clean Node 22 CI: [run](https://github.com/itsfarrukhali/wa-automation-server/actions/runs/52963121596).
+- The controlled same-source replacement `dep-dcr4gnjtqb8s738croig` became live at 2026-12-31 12:20:37.924 UTC. Its retiring direct-started instance (`srv-dcqjtf3l550s73c2if80-tp4lj`) logged SIGTERM `shutdown_started` at 12:20:37.165 UTC and `shutdown_complete` at 12:20:37.213 UTC: about 48ms. No `shutdown_failed` marker was observed in that drill. This verifies graceful shutdown for the observed staging instance with notifications disabled, not loaded live-message delivery or hard-kill reconciliation.
+- Final replacement smoke passed all five operational checks and all 26 signed-in application checks (zero failures; two provider checks explicitly skipped). The final warm readiness samples were 235/224/224ms, sessions were cleaned up, and the notification worker stayed disabled. Both services retain their existing Free plans; production is unchanged.
