@@ -206,7 +206,7 @@ const sendScheduledMessage = async ({ business, booking, kind }) => {
       // database/bookkeeping error.
       return { bookingId: booking._id, action: "failed", reason: "accepted_pending_reconciliation", messageId: message._id };
     }
-    const explicitlyRejected = error.meta?.provider === "meta_whatsapp";
+    const explicitlyRejected = error.meta?.provider === "meta_whatsapp" && error.meta.status >= 400 && error.meta.status < 500;
     message.schedulerDispatch.state = explicitlyRejected ? "failed" : "uncertain";
     message.requiredHumanIntervention = !explicitlyRejected;
     if (!explicitlyRejected) error = new Error("Delivery is uncertain. Review before sending again.");

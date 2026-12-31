@@ -365,6 +365,19 @@ describe("SchedulerService", () => {
     assert.equal(await MessageLog.countDocuments({ "schedulerDispatch.state": "accepted" }), 1);
   });
 
+  it("treats provider 5xx as uncertain and never automatically retries the same dispatch", async () => {
+    const context = await seedContext();
+    const booking = await createBooking({ ...context, status: "confirmed", scheduledAt: new Date(Date.now() + 86400_000), reminderDue: true });
+    let calls = 0;
+    setWhatsAppFetchImplementation(async () => { calls++; return { ok: false, status: 500, json: async () => ({ error: { message: "temporary provider failure" } }) }; });
+    await SchedulerService.runDueScheduledMessagesForBusiness(context.business);
+    await SchedulerService.runDueScheduledMessagesForBusiness(context.business);
+    const log = await MessageLog.findOne({ bookingId: booking._id });
+    assert.equal(log.schedulerDispatch.state, "uncertain");
+    assert.equal(log.requiredHumanIntervention, true);
+    assert.equal(calls, 1);
+  });
+
   for (const mode of ["before-response", "after-persist"]) {
     it(`survives actual SIGKILL ${mode} without blindly resending`, async function () {
       this.timeout(30_000);
