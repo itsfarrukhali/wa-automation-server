@@ -17,7 +17,8 @@ services:
     branch: release/node22-qa
     autoDeployTrigger: off
     buildCommand: npm ci --omit=dev --no-audit --no-fund
-    startCommand: npm start
+    # Replace the shell with Node so shutdown signals reach the app directly.
+    startCommand: exec node --import ./instrument.js server.js
     healthCheckPath: /api/ready
     envVars:
       - key: NODE_VERSION
