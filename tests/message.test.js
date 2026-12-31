@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { resolve } from "node:path";
 import mongoose from "mongoose";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import request from "supertest";
@@ -669,6 +672,42 @@ describe("WebhookService", () => {
       await MessageLog.countDocuments({ waMessageId: "wamid.inbound-1" }),
       1,
     );
+  });
+
+  it("recovers opt-out state after actual SIGKILL immediately following inbound persistence", async function () {
+    this.timeout(30_000);
+    const { customer } = await seedBusinessContext();
+    const payload = sampleWebhookPayload();
+    const value = payload.entry[0].changes[0].value;
+    value.contacts[0].wa_id = value.messages[0].from = "923001234567";
+    value.messages[0].id = "wamid.crash-stop";
+    value.messages[0].timestamp = String(Math.floor(Date.now() / 1000));
+    value.messages[0].text.body = "STOP";
+    const child = spawn(process.execPath, [resolve("tests/fixtures/webhook-crash-worker.mjs")], {
+      stdio: ["ignore", "ignore", "pipe", "ipc"],
+      env: { ...process.env, NODE_ENV: "test", MONGODB_URI: mongod?.getUri() || process.env.ZARIO_TEST_MONGODB_URI, QA_WEBHOOK_PAYLOAD: JSON.stringify(payload) },
+    });
+    let output = "", timer;
+    child.stderr.on("data", data => { output = (output + data).slice(-1000); });
+    try {
+      await new Promise((yes, no) => {
+        timer = setTimeout(() => no(new Error("Webhook crash checkpoint timed out")), 15_000);
+        child.once("message", yes);
+        child.once("exit", code => no(new Error(`Webhook fixture exited (${code}): ${output}`)));
+        child.once("error", no);
+      });
+      clearTimeout(timer);
+      const ended = once(child, "exit"); child.kill("SIGKILL"); await ended;
+      const replay = await WebhookService.processWhatsAppWebhook(payload);
+      assert.equal(replay.results[0].action, "recovered_inbound");
+      const updated = await Customer.findById(customer._id).select("+interactions");
+      assert.equal(updated.optedOut, true);
+      assert.equal(updated.whatsappOptIn, false);
+      assert.equal(updated.interactions.filter(item => item.messageId === "wamid.crash-stop").length, 1);
+      assert.equal((await MessageLog.findOne({ waMessageId: "wamid.crash-stop" })).inboundEffectsPending, false);
+      assert.equal((await WebhookService.processWhatsAppWebhook(payload)).results[0].action, "duplicate_inbound");
+      assert.equal(await MessageLog.countDocuments({ waMessageId: "wamid.crash-stop" }), 1);
+    } finally { clearTimeout(timer); if (child.exitCode === null) child.kill("SIGKILL"); }
   });
 
   it("rejects ambiguous inbound messages and routes statuses to the message owner", async () => {

@@ -301,6 +301,12 @@ const messageLogSchema = new mongoose.Schema(
     failedAt: Date,
 
     // For scheduled messages
+    inboundEffectsPending: { type: Boolean, default: undefined },
+    schedulerDispatch: {
+      key: String,
+      state: { type: String, enum: ["prepared", "dispatching", "accepted", "failed", "uncertain"] },
+      leaseUntil: Date,
+    },
     scheduledFor: {
       type: Date,
       default: null,
@@ -365,6 +371,8 @@ const messageLogSchema = new mongoose.Schema(
         delete ret.pricing;
         delete ret.aiMetadata;
         delete ret.statusHistory;
+        delete ret.schedulerDispatch;
+        delete ret.inboundEffectsPending;
         return ret;
       },
     },
@@ -413,6 +421,10 @@ messageLogSchema.index(
 );
 
 // Scheduled messages
+messageLogSchema.index(
+  { "schedulerDispatch.key": 1 },
+  { unique: true, name: "scheduler_dispatch_identity", partialFilterExpression: { "schedulerDispatch.key": { $type: "string" } } },
+);
 messageLogSchema.index(
   { scheduledFor: 1 },
   {

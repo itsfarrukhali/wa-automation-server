@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { resolve } from "node:path";
 import { MongoMemoryServer } from "mongodb-memory-server";
 
 import Booking from "../src/models/booking.model.js";
@@ -351,4 +354,55 @@ describe("SchedulerService", () => {
     assert.equal((await SchedulerService.runScheduledMessagesAcrossBusinesses({ owner: "replacement-process" })).sent, 0);
     assert.equal(calls, 1);
   });
+
+  it("one durable dispatch prevents duplicate sends across simultaneous manual runs", async () => {
+    const context = await seedContext();
+    await createBooking({ ...context, status: "confirmed", scheduledAt: new Date(Date.now() + 86400_000), reminderDue: true });
+    let calls = 0;
+    setWhatsAppFetchImplementation(async () => { calls++; return { ok: true, status: 200, json: async () => ({ messages: [{ id: "wamid.concurrent-dispatch" }] }) }; });
+    await Promise.all([SchedulerService.runDueScheduledMessagesForBusiness(context.business), SchedulerService.runDueScheduledMessagesForBusiness(context.business)]);
+    assert.equal(calls, 1);
+    assert.equal(await MessageLog.countDocuments({ "schedulerDispatch.state": "accepted" }), 1);
+  });
+
+  for (const mode of ["before-response", "after-persist"]) {
+    it(`survives actual SIGKILL ${mode} without blindly resending`, async function () {
+      this.timeout(30_000);
+      const context = await seedContext();
+      const booking = await createBooking({ ...context, status: "confirmed", scheduledAt: new Date(Date.now() + 86400_000), reminderDue: true });
+      await mongoose.connection.db.collection("qa_provider_acceptance").deleteMany({});
+      const child = spawn(process.execPath, [resolve("tests/fixtures/scheduler-crash-worker.mjs")], {
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
+        env: { ...process.env, NODE_ENV: "test", MONGODB_URI: mongod?.getUri() || process.env.ZARIO_TEST_MONGODB_URI, QA_CRASH_MODE: mode, QA_BUSINESS_ID: String(context.business._id) },
+      });
+      let errorOutput = "";
+      child.stderr.on("data", (data) => { errorOutput = (errorOutput + data).slice(-1000); });
+      let timer;
+      try {
+        await new Promise((yes, no) => {
+          timer = setTimeout(() => no(new Error("Crash fixture did not reach its controlled phase")), 15_000);
+          child.once("message", yes);
+          child.once("exit", (code) => no(new Error(`Crash fixture exited before checkpoint (${code}): ${errorOutput}`)));
+          child.once("error", no);
+        });
+        clearTimeout(timer);
+        const stopped = once(child, "exit"); child.kill("SIGKILL"); await stopped;
+        await MessageLog.updateMany({ bookingId: booking._id }, { $set: { "schedulerDispatch.leaseUntil": new Date(Date.now() - 1000) } });
+        let retries = 0;
+        setWhatsAppFetchImplementation(async () => { retries++; throw new Error("Must not resend after crash"); });
+        const recovered = await SchedulerService.runDueScheduledMessagesForBusiness(context.business);
+        assert.equal(retries, 0);
+        assert.equal(await mongoose.connection.db.collection("qa_provider_acceptance").countDocuments(), 1);
+        const log = await MessageLog.findOne({ bookingId: booking._id });
+        if (mode === "before-response") {
+          assert.equal(log.schedulerDispatch.state, "uncertain");
+          assert.equal(log.requiredHumanIntervention, true);
+          assert.equal((await Booking.findById(booking._id)).whatsapp.reminder.status, "failed");
+        } else {
+          assert.equal(recovered.results[0].action, "reconciled");
+          assert.equal((await Booking.findById(booking._id)).whatsapp.reminder.status, "sent");
+        }
+      } finally { clearTimeout(timer); if (child.exitCode === null) child.kill("SIGKILL"); }
+    });
+  }
 });

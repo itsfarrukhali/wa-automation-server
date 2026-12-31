@@ -61,6 +61,7 @@ describe("WhatsApp webhook routing without a database", () => {
     sinon.stub(Business, "updateOne").resolves({});
     sinon.stub(Conversation, "updateOne").resolves({ modifiedCount: 0 });
     sinon.stub(MessageLog, "findOne").resolves(null);
+    sinon.stub(MessageLog, "updateOne").resolves({});
     const create = sinon.stub(MessageLog, "create").callsFake(async (data) => ({ ...data, _id: "message-1" }));
     let releaseRules;
     sinon.stub(AutomationRule, "find").returns({ sort: () => new Promise((resolve) => { releaseRules = resolve; }) });

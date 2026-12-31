@@ -293,6 +293,7 @@ const customerSchema = new mongoose.Schema(
       index: true,
     },
     optedOutAt: Date,
+    whatsappConsentMessageAt: Date,
     optOutReason: {
       type: String,
       enum: ["user_request", "spam_report", "inactive", "manual"],

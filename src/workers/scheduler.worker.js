@@ -1,4 +1,5 @@
 import { env } from "../lib/env.js";
+import { randomUUID } from "node:crypto";
 import { runScheduledMessagesAcrossBusinesses } from "../services/scheduler.service.js";
 
 export function createSchedulerWorker({
@@ -8,6 +9,7 @@ export function createSchedulerWorker({
   logger = console,
 } = {}) {
   let intervalHandle = null;
+  const owner = `scheduler-worker-${process.pid}-${randomUUID()}`;
   let startupHandle = null;
   let activeRun = null;
   let stopping = false;
@@ -31,7 +33,7 @@ export function createSchedulerWorker({
     const pending = Promise.resolve().then(() => run({
       type: "all", limit: config.SCHEDULER_BATCH_LIMIT,
       lockSeconds: config.SCHEDULER_LOCK_SECONDS,
-      owner: `scheduler-worker-${process.pid}`,
+      owner,
     })).then((result) => {
       lastResult = result;
       return result;
@@ -71,6 +73,11 @@ export function createSchedulerWorker({
 }
 
 const worker = createSchedulerWorker();
+export const publicSchedulerWorkerStatus = (status) => ({
+  enabled: status.enabled, running: status.running, isRunning: status.isRunning,
+  stopping: status.stopping, intervalSeconds: status.intervalSeconds,
+  lastRun: status.lastRun, lastRunFailed: Boolean(status.lastError),
+});
 export const getSchedulerWorkerStatus = worker.status;
 export const runSchedulerWorkerOnce = worker.runOnce;
 export const startSchedulerWorker = worker.start;

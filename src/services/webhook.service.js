@@ -192,6 +192,27 @@ const findOrCreateCustomer = async ({ businessId, contact, from }) => {
   return customer;
 };
 
+const recoverInboundEffects = async ({ business, customer, log }) => {
+  const text = normalizeInboundText(log.content);
+  const timestamp = log.sentAt || new Date();
+  await reopenResolvedConversation(business._id, customer._id);
+  await Customer.updateOne(
+    { _id: customer._id, businessId: business._id, "interactions.messageId": { $ne: log.waMessageId } },
+    { $max: { lastInteraction: timestamp, "engagement.lastMessageAt": timestamp }, $push: { interactions: { type: "whatsapp_replied", messageId: log.waMessageId, timestamp } } },
+  );
+  if (OPT_OUT_KEYWORDS.has(text) || OPT_IN_KEYWORDS.has(text)) {
+    const out = OPT_OUT_KEYWORDS.has(text);
+    await Customer.updateOne(
+      { _id: customer._id, businessId: business._id, $or: [{ whatsappConsentMessageAt: { $lt: timestamp } }, { whatsappConsentMessageAt: { $exists: false } }] },
+      { $set: out ? { optedOut: true, whatsappOptIn: false, optedOutAt: timestamp, optOutReason: "user_request", whatsappConsentMessageAt: timestamp } : { optedOut: false, whatsappOptIn: true, whatsappOptInAt: timestamp, whatsappOptInSource: "whatsapp_inbound", optedOutAt: null, optOutReason: null, waOptOutCategories: [], whatsappConsentMessageAt: timestamp } },
+    );
+  }
+  // Recover local state only. An interrupted automation may already have sent
+  // externally, so replay must never automatically execute it a second time.
+  await MessageLog.updateOne({ _id: log._id, businessId: business._id }, { $set: { inboundEffectsPending: false, requiredHumanIntervention: !OPT_OUT_KEYWORDS.has(text) && !OPT_IN_KEYWORDS.has(text) } });
+  publishBusinessEvent(business._id, "message.updated", buildMessageEventData(log, { action: "recovered_inbound" }));
+};
+
 const processInboundMessage = async ({ business, value, message }) => {
   const contact = value.contacts?.find((item) => item.wa_id === message.from);
   const customer = await findOrCreateCustomer({
@@ -202,6 +223,11 @@ const processInboundMessage = async ({ business, value, message }) => {
 
   const existing = await MessageLog.findOne({ waMessageId: message.id });
   if (existing) {
+    if (String(existing.businessId) !== String(business._id)) throw new AppError("Inbound message belongs to a different business", 409);
+    if (existing.inboundEffectsPending === true) {
+      await recoverInboundEffects({ business, customer, log: existing });
+      return { action: "recovered_inbound", messageId: existing._id };
+    }
     await recordWebhookEvent(business._id, "inbound_duplicate", {
       waMessageId: message.id,
       from: message.from,
@@ -238,6 +264,7 @@ const processInboundMessage = async ({ business, value, message }) => {
         : undefined,
       requiredHumanIntervention: !isOptOut && !isOptIn,
       isAutomated: false,
+      inboundEffectsPending: true,
       aiMetadata: {
         intent: isOptOut ? "opt_out" : isOptIn ? "opt_in" : undefined,
         entities: [],
@@ -246,6 +273,10 @@ const processInboundMessage = async ({ business, value, message }) => {
   } catch (error) {
     if (error?.code !== 11000) throw error;
     const duplicate = await MessageLog.findOne({ waMessageId: message.id });
+    if (duplicate?.inboundEffectsPending === true && String(duplicate.businessId) === String(business._id)) {
+      await recoverInboundEffects({ business, customer, log: duplicate });
+      return { action: "recovered_inbound", messageId: duplicate._id };
+    }
     return { action: "duplicate_inbound", messageId: duplicate?._id };
   }
 
@@ -263,7 +294,7 @@ const processInboundMessage = async ({ business, value, message }) => {
   }
 
   await Customer.updateOne(
-    { _id: customer._id },
+    { _id: customer._id, "interactions.messageId": { $ne: message.id } },
     {
       $set: {
         lastInteraction: new Date(),
@@ -292,7 +323,9 @@ const processInboundMessage = async ({ business, value, message }) => {
     customer.whatsappOptIn = false;
     customer.optedOutAt = new Date();
     customer.optOutReason = "user_request";
+    customer.whatsappConsentMessageAt = timestamp;
     await customer.save();
+    await MessageLog.updateOne({ _id: log._id }, { $set: { inboundEffectsPending: false } });
 
     await recordWebhookEvent(business._id, "customer_opted_out", {
       customerId: customer._id,
@@ -310,7 +343,9 @@ const processInboundMessage = async ({ business, value, message }) => {
   }
 
   if (isOptIn) {
+    customer.whatsappConsentMessageAt = timestamp;
     await customer.optIn();
+    await MessageLog.updateOne({ _id: log._id }, { $set: { inboundEffectsPending: false } });
 
     await recordWebhookEvent(business._id, "customer_opted_in", {
       customerId: customer._id,
@@ -327,6 +362,7 @@ const processInboundMessage = async ({ business, value, message }) => {
     return { action: "customer_opted_in", messageId: log._id };
   }
 
+  await MessageLog.updateOne({ _id: log._id }, { $set: { inboundEffectsPending: false } });
   const automations = await processInboundAutomations({
     business,
     customer,

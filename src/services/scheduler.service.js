@@ -1,4 +1,5 @@
 import Booking from "../models/booking.model.js";
+import { randomUUID } from "node:crypto";
 import Business from "../models/business/business.model.js";
 import MessageLog from "../models/messagelog.model.js";
 import SchedulerLock from "../models/schedulerLock.model.js";
@@ -60,6 +61,7 @@ const createScheduleMessageLog = async ({
   booking,
   type,
   content,
+  dispatchKey,
 }) => {
   return MessageLog.create({
     businessId: business._id,
@@ -70,6 +72,7 @@ const createScheduleMessageLog = async ({
     contentType: "text",
     content,
     status: "pending",
+    schedulerDispatch: { key: dispatchKey, state: "prepared" },
     isAutomated: true,
     requiredHumanIntervention: false,
     waBusinessPhone: business.whatsapp?.displayPhoneNumber,
@@ -119,12 +122,44 @@ const sendScheduledMessage = async ({ business, booking, kind }) => {
     kind === "reminder"
       ? buildReminderText(booking, business)
       : buildFollowUpText(booking, business);
-  const message = await createScheduleMessageLog({
-    business,
-    booking,
-    type,
-    content,
-  });
+  const scheduledFor = kind === "reminder" ? booking.whatsapp?.reminder?.scheduledFor : booking.whatsapp?.followUp?.scheduledFor;
+  const dispatchKey = `${business._id}:${booking._id}:${kind}:${new Date(scheduledFor).toISOString()}`;
+  await MessageLog.init(); // the unique identity must exist before a send
+  let message = await MessageLog.findOne({ "schedulerDispatch.key": dispatchKey });
+  if (!message) {
+    try { message = await createScheduleMessageLog({ business, booking, type, content, dispatchKey }); }
+    catch (error) {
+      if (error.code !== 11000) throw error;
+      message = await MessageLog.findOne({ "schedulerDispatch.key": dispatchKey });
+      if (!message) throw error;
+    }
+  }
+  const markBookingSent = () => kind === "reminder"
+    ? booking.trackReminderSent(message.waMessageId || message._id.toString())
+    : booking.trackFollowUpSent(message.waMessageId || message._id.toString());
+  if (message.schedulerDispatch.state === "accepted") {
+    if (message.schedulerDispatch.leaseUntil > new Date()) return { bookingId: booking._id, action: "skipped", reason: "dispatch_in_progress" };
+    await markBookingSent();
+    return { bookingId: booking._id, action: "reconciled", messageId: message._id };
+  }
+  if (message.schedulerDispatch.state === "dispatching" && message.schedulerDispatch.leaseUntil > new Date()) {
+    return { bookingId: booking._id, action: "skipped", reason: "dispatch_in_progress" };
+  }
+  if (["dispatching", "uncertain"].includes(message.schedulerDispatch.state)) {
+    message.schedulerDispatch.state = "uncertain";
+    message.requiredHumanIntervention = true;
+    await markScheduleFailed({ booking, message, kind, error: new Error("Delivery is uncertain after interruption. Review before sending again.") });
+    return { bookingId: booking._id, action: "failed", reason: "delivery_uncertain_manual_review", messageId: message._id };
+  }
+  if (message.schedulerDispatch.state === "failed") {
+    return { bookingId: booking._id, action: "skipped", reason: "previous_dispatch_failed" };
+  }
+  message = await MessageLog.findOneAndUpdate(
+    { _id: message._id, "schedulerDispatch.state": "prepared" },
+    { $set: { "schedulerDispatch.state": "dispatching", "schedulerDispatch.leaseUntil": new Date(Date.now() + 120_000) } },
+    { returnDocument: "after" },
+  );
+  if (!message) return { bookingId: booking._id, action: "skipped", reason: "dispatch_claimed_elsewhere" };
 
   try {
     const response = await sendWhatsAppMessage({
@@ -136,16 +171,14 @@ const sendScheduledMessage = async ({ business, booking, kind }) => {
     });
 
     const waMessageId = response?.messages?.[0]?.id;
-    if (waMessageId) message.waMessageId = waMessageId;
+    if (!waMessageId) throw new Error("Provider acceptance could not be confirmed");
+    message.waMessageId = waMessageId;
+    message.schedulerDispatch.state = "accepted";
     message.status = "sent";
     message.sentAt = new Date();
     await message.save();
 
-    if (kind === "reminder") {
-      await booking.trackReminderSent(waMessageId || message._id.toString());
-    } else {
-      await booking.trackFollowUpSent(waMessageId || message._id.toString());
-    }
+    await markBookingSent();
 
     await Business.updateOne(
       { _id: business._id },
@@ -166,6 +199,17 @@ const sendScheduledMessage = async ({ business, booking, kind }) => {
       waMessageId,
     };
   } catch (error) {
+    const persisted = await MessageLog.findById(message._id);
+    if (persisted?.schedulerDispatch?.state === "accepted") {
+      // The provider acceptance is durable; a later run reconciles the booking
+      // without sending again. Never downgrade an accepted send after a local
+      // database/bookkeeping error.
+      return { bookingId: booking._id, action: "failed", reason: "accepted_pending_reconciliation", messageId: message._id };
+    }
+    const explicitlyRejected = error.meta?.provider === "meta_whatsapp";
+    message.schedulerDispatch.state = explicitlyRejected ? "failed" : "uncertain";
+    message.requiredHumanIntervention = !explicitlyRejected;
+    if (!explicitlyRejected) error = new Error("Delivery is uncertain. Review before sending again.");
     await markScheduleFailed({ booking, message, kind, error });
     return {
       bookingId: booking._id,
@@ -351,7 +395,7 @@ export const runScheduledMessagesAcrossBusinesses = async ({
   type = "all",
   limit = env.SCHEDULER_BATCH_LIMIT,
   lockSeconds = env.SCHEDULER_LOCK_SECONDS,
-  owner = `scheduler-${process.pid}`,
+  owner = `scheduler-${process.pid}-${randomUUID()}`,
 } = {}) => {
   const lock = await acquireSchedulerLock({ owner, lockSeconds });
   if (!lock) {

@@ -6,7 +6,7 @@ import request from "supertest";
 import express from "express";
 import app from "../app.js";
 import { createRuntimeState, createShutdownHandler, runtimeState } from "../src/lib/lifecycle.js";
-import { createSchedulerWorker } from "../src/workers/scheduler.worker.js";
+import { createSchedulerWorker, publicSchedulerWorkerStatus } from "../src/workers/scheduler.worker.js";
 import { checkReadiness } from "../src/services/readiness.service.js";
 import { closeRealtimeBridge, subscribeToBusinessEvents } from "../src/services/realtime.service.js";
 
@@ -129,6 +129,12 @@ describe("Scheduler worker lifecycle", () => {
   const config = { ENABLE_SCHEDULER_WORKER: "true", SCHEDULER_INTERVAL_SECONDS: 10, SCHEDULER_BATCH_LIMIT: 25, SCHEDULER_LOCK_SECONDS: 120 };
   beforeEach(() => { clock = sinon.useFakeTimers(); });
   afterEach(() => sinon.restore());
+
+  it("does not expose other businesses or provider error details through tenant worker status", () => {
+    const status = publicSchedulerWorkerStatus({ enabled: false, lastResult: { details: [{ businessId: "foreign-business" }] }, lastError: { message: "private provider credential" } });
+    assert.equal(status.lastRunFailed, true);
+    assert.doesNotMatch(JSON.stringify(status), /foreign-business|private provider|lastResult|lastError/);
+  });
 
   it("cancels the initial delayed run when stopped during startup", async () => {
     let runs = 0;

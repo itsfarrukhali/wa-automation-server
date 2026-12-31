@@ -1,0 +1,17 @@
+# Fill only backend/.env.operations (ignored by Git), never paste values in chat.
+# Source user: read-only on zario_staging. Target user: readWrite only on empty zario_staging_recovery.
+BACKUP_SOURCE_URI=
+BACKUP_RECOVERY_URI=
+RECOVERY_TARGET_APPROVED=false
+BACKUP_QUIESCENT_CONFIRMED=false
+# Approved private S3-compatible bucket; restricted to prefix zario/staging/.
+BACKUP_STORAGE_APPROVED=false
+BACKUP_BUCKET_PRIVATE_CONFIRMED=false
+BACKUP_S3_ENDPOINT=
+BACKUP_BUCKET=
+BACKUP_REGION=auto
+BACKUP_ACCESS_KEY_ID=
+BACKUP_SECRET_ACCESS_KEY=
+# 32 random bytes, base64 encoded; keep in your password manager separately from the bucket.
+BACKUP_ENCRYPTION_KEY_BASE64=
+BACKUP_RETENTION_DAYS=14

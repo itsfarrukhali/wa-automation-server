@@ -1,10 +1,10 @@
 import ApiResponseUtil from "../utils/helpers/apiResponse.utils.js";
 import { asyncHandler } from "../utils/helpers/errorHandler.utils.js";
 import * as SchedulerService from "../services/scheduler.service.js";
-import { getSchedulerWorkerStatus } from "../workers/scheduler.worker.js";
+import { getSchedulerWorkerStatus, publicSchedulerWorkerStatus } from "../workers/scheduler.worker.js";
 
 export const getWorkerStatus = asyncHandler(async (req, res) => {
-  return ApiResponseUtil.success(res, getSchedulerWorkerStatus());
+  return ApiResponseUtil.success(res, publicSchedulerWorkerStatus(getSchedulerWorkerStatus()));
 });
 
 export const getDueScheduledMessages = asyncHandler(async (req, res) => {

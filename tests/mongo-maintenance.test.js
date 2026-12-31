@@ -48,6 +48,8 @@ describe("Mongo maintenance database scope", () => {
     const invocation = JSON.parse(await readFile(capture, "utf8"));
     assert.equal(invocation.command, "mongodump");
     assert.equal(invocation.args[invocation.args.indexOf("--db") + 1], "zario_staging");
+    assert.ok(invocation.args.includes("--config"));
+    assert.ok(!invocation.args.some(value => value.includes("mongodb://")));
   });
 
   it("restricts restore and drop operations to the selected database namespace", async () => {
@@ -56,6 +58,8 @@ describe("Mongo maintenance database scope", () => {
     assert.equal(invocation.command, "mongorestore");
     assert.equal(invocation.args[invocation.args.indexOf("--nsInclude") + 1], "zario_staging.*");
     assert.ok(invocation.args.includes("--drop"));
+    assert.ok(invocation.args.includes("--config"));
+    assert.ok(!invocation.args.includes("--uri"));
   });
 
   it("rejects database names that would broaden the restore namespace", async () => {
