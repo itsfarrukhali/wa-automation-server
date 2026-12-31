@@ -4,6 +4,8 @@
 
 The accepted login/session browser checks are recorded separately in RELEASE_AUDIT. The next independent P0 task is server shutdown/restart handling and readiness verification. Live WhatsApp acceptance remains pending because no separate staging connection has been configured. Do not move the shared production/testing number just to pass this checklist.
 
+Hosting preference reaffirmed by the project owner: keep Free resources while development continues; consider an affordable hosting plan and domain when the product is ready. No paid upgrade or domain order is authorized by this runbook. The pending direct-Node start-command change retains the existing Free plan and does not add resources or costs.
+
 ## Health and monitoring
 
 - `/api/health` is liveness: the HTTP process responds and returns process uptime. It is not proof that databases or WhatsApp work.
