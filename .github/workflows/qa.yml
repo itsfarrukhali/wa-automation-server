@@ -18,6 +18,7 @@ jobs:
       - run: npm ci
       - run: node --check scripts/smoke-staging-isolation.js
       - run: node --check scripts/smoke-staging-sessions.js
+      - run: node --check scripts/smoke-staging-operations.js
       - run: npm test
       - name: Install verified MongoDB recovery tools
         run: |

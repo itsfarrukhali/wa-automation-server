@@ -320,4 +320,35 @@ describe("SchedulerService", () => {
     assert.equal(lock.owner, "test-worker");
     assert.ok(lock.lastFinishedAt);
   });
+
+  it("only one competing instance can acquire the scheduler lease", async () => {
+    await SchedulerLock.init();
+    const leases = await Promise.all(Array.from({ length: 5 }, (_, index) => SchedulerService.acquireSchedulerLock({ owner: `instance-${index}` })));
+    assert.equal(leases.filter(Boolean).length, 1);
+    assert.equal(await SchedulerLock.countDocuments({ key: "whatsapp_scheduler" }), 1);
+  });
+
+  it("recovers an expired abandoned lease and prevents its former owner from releasing the replacement", async () => {
+    assert.ok(await SchedulerService.acquireSchedulerLock({ owner: "before-restart" }));
+    assert.equal(await SchedulerService.acquireSchedulerLock({ owner: "after-restart" }), null);
+    await SchedulerLock.updateOne({ key: "whatsapp_scheduler" }, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
+    assert.ok(await SchedulerService.acquireSchedulerLock({ owner: "after-restart" }));
+    await SchedulerService.releaseSchedulerLock({ owner: "before-restart" });
+    const active = await SchedulerLock.findOne({ key: "whatsapp_scheduler" });
+    assert.equal(active.owner, "after-restart");
+    assert.ok(active.lockedUntil > new Date());
+  });
+
+  it("does not resend a successfully persisted reminder on the next worker run", async () => {
+    const context = await seedContext();
+    await createBooking({ ...context, status: "confirmed", scheduledAt: new Date(Date.now() + 24 * 60 * 60 * 1000), reminderDue: true });
+    let calls = 0;
+    setWhatsAppFetchImplementation(async () => {
+      calls++;
+      return { ok: true, status: 200, json: async () => ({ messages: [{ id: "wamid.restart-test" }] }) };
+    });
+    assert.equal((await SchedulerService.runScheduledMessagesAcrossBusinesses({ owner: "first-process" })).sent, 1);
+    assert.equal((await SchedulerService.runScheduledMessagesAcrossBusinesses({ owner: "replacement-process" })).sent, 0);
+    assert.equal(calls, 1);
+  });
 });

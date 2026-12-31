@@ -15,6 +15,8 @@ import logger from "./src/lib/logger.js";
 import { redactSecretsFromText } from "./src/utils/security/redactSecrets.utils.js";
 import { AppError } from "./src/utils/helpers/errorHandler.utils.js";
 import { isRedisConfigured, pingRedis } from "./src/lib/redis.js";
+import { runtimeState } from "./src/lib/lifecycle.js";
+import { checkReadiness } from "./src/services/readiness.service.js";
 import userRouter from "./src/routes/api/v1/auth.routes.js";
 import businessRouter from "./src/routes/api/v1/business.routes.js";
 import customerRouter from "./src/routes/api/v1/customer.routes.js";
@@ -150,30 +152,19 @@ app.get("/api/health", (_req, res) => {
   );
 });
 app.get("/api/ready", async (_req, res) => {
-  const mongoReady = mongoose.connection.readyState === 1;
-  let redisReady = !isRedisConfigured();
-  if (isRedisConfigured()) {
-    try {
-      redisReady = await pingRedis();
-    } catch {
-      redisReady = false;
-    }
-  }
-  const ready = mongoReady && redisReady;
+  const { ready, checks } = await checkReadiness({
+    state: runtimeState,
+    mongoReady: () => mongoose.connection.readyState === 1,
+    redisConfigured: isRedisConfigured(),
+    pingRedis,
+  });
 
   return res.status(ready ? 200 : 503).json({
     success: ready,
     message: ready ? "Server is ready" : "Server is not ready",
     data: {
       status: ready ? "ready" : "not_ready",
-      checks: {
-        mongo: mongoReady ? "connected" : "disconnected",
-        redis: isRedisConfigured()
-          ? redisReady
-            ? "connected"
-            : "disconnected"
-          : "not_configured",
-      },
+      checks,
       timestamp: new Date().toISOString(),
     },
   });

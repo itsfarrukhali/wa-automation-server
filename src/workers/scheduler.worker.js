@@ -1,88 +1,77 @@
 import { env } from "../lib/env.js";
 import { runScheduledMessagesAcrossBusinesses } from "../services/scheduler.service.js";
 
-let intervalHandle = null;
-let isRunning = false;
-let lastRun = null;
-let lastResult = null;
-let lastError = null;
+export function createSchedulerWorker({
+  config = env,
+  run = runScheduledMessagesAcrossBusinesses,
+  timers = { setTimeout, clearTimeout, setInterval, clearInterval },
+  logger = console,
+} = {}) {
+  let intervalHandle = null;
+  let startupHandle = null;
+  let activeRun = null;
+  let stopping = false;
+  let lastRun = null;
+  let lastResult = null;
+  let lastError = null;
+  const enabled = () => config.ENABLE_SCHEDULER_WORKER === true || config.ENABLE_SCHEDULER_WORKER === "true";
 
-const workerEnabled = () =>
-  env.ENABLE_SCHEDULER_WORKER === true ||
-  env.ENABLE_SCHEDULER_WORKER === "true";
+  const status = () => ({
+    enabled: enabled(), running: Boolean(intervalHandle), isRunning: Boolean(activeRun), stopping,
+    intervalSeconds: config.SCHEDULER_INTERVAL_SECONDS,
+    batchLimit: config.SCHEDULER_BATCH_LIMIT,
+    lastRun, lastResult, lastError,
+  });
 
-export const getSchedulerWorkerStatus = () => ({
-  enabled: workerEnabled(),
-  running: Boolean(intervalHandle),
-  isRunning,
-  intervalSeconds: env.SCHEDULER_INTERVAL_SECONDS,
-  batchLimit: env.SCHEDULER_BATCH_LIMIT,
-  lastRun,
-  lastResult,
-  lastError,
-});
-
-export const runSchedulerWorkerOnce = async () => {
-  if (isRunning) {
-    return {
-      skipped: true,
-      reason: "worker_already_running",
-    };
-  }
-
-  isRunning = true;
-  lastRun = new Date();
-  lastError = null;
-
-  try {
-    lastResult = await runScheduledMessagesAcrossBusinesses({
-      type: "all",
-      limit: env.SCHEDULER_BATCH_LIMIT,
-      lockSeconds: env.SCHEDULER_LOCK_SECONDS,
+  const runOnce = () => {
+    if (stopping) return Promise.resolve({ skipped: true, reason: "worker_stopping" });
+    if (activeRun) return Promise.resolve({ skipped: true, reason: "worker_already_running" });
+    lastRun = new Date();
+    lastError = null;
+    const pending = Promise.resolve().then(() => run({
+      type: "all", limit: config.SCHEDULER_BATCH_LIMIT,
+      lockSeconds: config.SCHEDULER_LOCK_SECONDS,
       owner: `scheduler-worker-${process.pid}`,
+    })).then((result) => {
+      lastResult = result;
+      return result;
+    }).catch((error) => {
+      lastError = { message: error.message, at: new Date() };
+      logger.error("[scheduler-worker] run failed:", error.message);
+      return { skipped: false, error: error.message };
+    }).finally(() => {
+      if (activeRun === pending) activeRun = null;
     });
-    return lastResult;
-  } catch (error) {
-    lastError = {
-      message: error.message,
-      at: new Date(),
-    };
-    console.error("[scheduler-worker] run failed:", error.message);
-    return {
-      skipped: false,
-      error: error.message,
-    };
-  } finally {
-    isRunning = false;
-  }
-};
+    activeRun = pending;
+    return pending;
+  };
 
-export const startSchedulerWorker = () => {
-  if (!workerEnabled()) {
-    console.log("[scheduler-worker] disabled");
-    return null;
-  }
+  const start = () => {
+    if (!enabled()) { logger.info("[scheduler-worker] disabled"); return null; }
+    if (intervalHandle) return intervalHandle;
+    if (activeRun) return null;
+    stopping = false;
+    const seconds = Number(config.SCHEDULER_INTERVAL_SECONDS);
+    const intervalMs = Math.max(Number.isFinite(seconds) ? seconds : 60, 10) * 1000;
+    logger.info(`[scheduler-worker] enabled; running every ${intervalMs / 1000}s`);
+    startupHandle = timers.setTimeout(() => { startupHandle = null; void runOnce(); }, 1000);
+    intervalHandle = timers.setInterval(() => { void runOnce(); }, intervalMs);
+    return intervalHandle;
+  };
 
-  if (intervalHandle) return intervalHandle;
+  const stop = () => {
+    stopping = true;
+    if (startupHandle) timers.clearTimeout(startupHandle);
+    if (intervalHandle) timers.clearInterval(intervalHandle);
+    startupHandle = null;
+    intervalHandle = null;
+    return activeRun || Promise.resolve();
+  };
+  return { start, stop, runOnce, status };
+}
 
-  const intervalMs = Math.max(Number(env.SCHEDULER_INTERVAL_SECONDS), 10) * 1000;
-  console.log(`[scheduler-worker] enabled; running every ${intervalMs / 1000}s`);
-
-  setTimeout(() => {
-    runSchedulerWorkerOnce();
-  }, 1000);
-
-  intervalHandle = setInterval(() => {
-    runSchedulerWorkerOnce();
-  }, intervalMs);
-
-  return intervalHandle;
-};
-
-export const stopSchedulerWorker = () => {
-  if (!intervalHandle) return;
-
-  clearInterval(intervalHandle);
-  intervalHandle = null;
-  console.log("[scheduler-worker] stopped");
-};
+const worker = createSchedulerWorker();
+export const getSchedulerWorkerStatus = worker.status;
+export const runSchedulerWorkerOnce = worker.runOnce;
+export const startSchedulerWorker = worker.start;
+export const stopSchedulerWorker = worker.stop;

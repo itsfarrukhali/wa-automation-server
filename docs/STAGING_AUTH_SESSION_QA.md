@@ -14,7 +14,7 @@ Frontend session release `ece408f` is live on staging as Render deploy `dep-dcqm
 - After deploy `dep-dcqm3sui0phs73c334gg` became live, all 24 session checks passed again. The signed-in application smoke then passed 26 checks with zero failures and two explicitly skipped WhatsApp checks. Test-created sessions were logged out.
 - `npm run smoke:staging:sessions` repeats the live checks using the ignored `.env.staging`; it is restricted to the confirmed staging URLs. CI only syntax-checks this cloud helper; it does not run it automatically.
 
-HTTP route checks do not execute browser JavaScript. Client hydration, visual privacy after logout, Web Locks/storage-event behavior and long-running renewal still require the manual acceptance below. A session hint is a routing convenience, never authorization.
+HTTP route checks do not execute browser JavaScript. The project owner has now confirmed all seven manual checks below passed, including client hydration, visual privacy after logout, tab synchronization and long-running renewal. The agent did not use a browser. A session hint is a routing convenience, never authorization.
 
 ## Fixes included
 
@@ -28,7 +28,9 @@ HTTP route checks do not execute browser JavaScript. Client hydration, visual pr
 
 Server logout removes the selected refresh session. Already-issued access JWTs retain their existing short lifetime; logout-all and password changes/resets invalidate access tokens through the existing token-version mechanism. This release does not claim immediate per-device access-token revocation.
 
-## User-run browser checks (pending)
+## User-run browser checks (passed)
+
+Result: the project owner reported all seven checks passed against the staging session release. The steps below are retained for future regression testing.
 
 Use staging only. Keep credentials, cookies and tokens out of screenshots/chat.
 
@@ -40,7 +42,7 @@ Use staging only. Keep credentials, cookies and tokens out of screenshots/chat.
 6. **Missing/expired session:** While signed in, DevTools → Application → Cookies → staging frontend domain: delete only `refreshToken`. Reload `/dashboard/inbox`. You should reach a usable login form with no loop or old data. Sign in again. The API expiry cases are also covered automatically; this manual check verifies the browser UI.
 7. **Offline logout:** While signed in, DevTools → Network → Offline, then click Logout. A readable sign-out failure should appear. Restore Online and click Logout again; sign-out should complete and reload should require login.
 
-Report each number as PASS/FAIL and the failing route/error if any. Do not send passwords or cookie values. These items remain pending until observed by the user; passing HTTP/unit tests is not substituted for browser acceptance.
+For future reruns, report each number as PASS/FAIL and the failing route/error if any. Do not send passwords or cookie values. Current acceptance is based on the project owner's explicit confirmation, separately from automated evidence.
 
 Real verification-email delivery and browser reset-password links remain deferred by the user's earlier decision. The local API token-confirmation/reset logic is tested with stubbed email, which does not prove hosted mail delivery.
 
