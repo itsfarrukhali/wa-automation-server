@@ -5,6 +5,17 @@ import { pipeline } from 'node:stream/promises';
 import { PutObjectCommand, GetObjectCommand, ListObjectsV2Command, DeleteObjectCommand } from '@aws-sdk/client-s3';
 
 const MAGIC=Buffer.from('ZARIOBK1');
+export function validateOperationsUri(uri,database){
+ if(!/^mongodb(?:\+srv)?:\/\//.test(uri||''))throw new Error('Explicit MongoDB operations URI is required');
+ const options=new URLSearchParams(uri.split('?')[1]||'');
+ for(const [name,value] of options){
+  if((/^(tlsInsecure|tlsAllowInvalidCertificates|tlsAllowInvalidHostnames)$/i.test(name)&&value.toLowerCase()==='true')||(/^(ssl|tls|sslValidate)$/i.test(name)&&value.toLowerCase()==='false'))throw new Error('TLS verification may not be disabled');
+ }
+ if(!uri.startsWith('mongodb+srv://')&&!/^(true)$/i.test(options.get('tls')||options.get('ssl')||''))throw new Error('TLS is required for hosted maintenance');
+ const selected=decodeURIComponent(uri.match(/^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/)?.[1]||'');
+ if(selected&&selected!==database)throw new Error('Explicit database selection does not match the approved operations database');
+ return uri;
+}
 export function encryptionKey(value){
  const key=Buffer.from(value||'','base64');
  if(key.length!==32)throw new Error('BACKUP_ENCRYPTION_KEY_BASE64 must decode to 32 bytes');

@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { mkdtemp,writeFile,readFile,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join,resolve,dirname,basename } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { encryptArchive,decryptArchive,validateStorageConfig,validBackupKey,uploadVerified,pruneOwnedBackups } from '../src/utils/maintenance/backupVault.js';
+import { encryptArchive,decryptArchive,validateStorageConfig,validateOperationsUri,validBackupKey,uploadVerified,pruneOwnedBackups } from '../src/utils/maintenance/backupVault.js';
 
 describe('Encrypted off-host backup safeguards',()=>{
  let directory;
  before(async()=>{directory=await mkdtemp(join(tmpdir(),'zario-vault-test-'));});
- after(async()=>{if(directory)await rm(directory,{recursive:true,force:true});});
+ after(async()=>{if(directory&&dirname(resolve(directory))===resolve(tmpdir())&&basename(directory).startsWith('zario-vault-test-'))await rm(directory,{recursive:true,force:true});});
  it('round-trips an authenticated archive without placing plaintext in the encrypted object',async()=>{
   const key=randomBytes(32),source=join(directory,'plain'),encrypted=join(directory,'sealed'),restored=join(directory,'opened');
   await writeFile(source,'synthetic private archive content');await encryptArchive(source,encrypted,key);
@@ -25,6 +25,10 @@ describe('Encrypted off-host backup safeguards',()=>{
   const valid={approved:'true',privateConfirmed:'true',endpoint:'https://storage.example.test',bucket:'qa-backups',prefix:'zario/staging/',retentionDays:14};
   validateStorageConfig(valid);
   for(const edit of [{approved:'false'},{endpoint:'http://storage.test'},{endpoint:'https://secret@storage.test'},{prefix:'../'},{retentionDays:1}])assert.throws(()=>validateStorageConfig({...valid,...edit}));
+ });
+ it('validates encrypted source/target scope before even a snapshot connection',()=>{
+  validateOperationsUri('mongodb+srv://qa@cluster.example/zario_staging','zario_staging');
+  for(const uri of ['mongodb+srv://qa@cluster.example/production','mongodb+srv://qa@cluster.example/zario_staging?tls=false','mongodb+srv://qa@cluster.example/zario_staging?tlsInsecure=%74rue','mongodb://cluster.example/zario_staging'])assert.throws(()=>validateOperationsUri(uri,'zario_staging'));
  });
  it('prunes only owned expired keys and always retains the verified current backup',async()=>{
   const keep='zario/staging/backup-1735689600000-aabbccddeeff0011.zab';

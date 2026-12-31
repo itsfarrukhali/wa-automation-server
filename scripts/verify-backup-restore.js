@@ -87,7 +87,7 @@ try {
   await encryptArchive(plainArchive, sealedArchive, vaultKey);
   await rm(plainArchive);
   await decryptArchive(sealedArchive, openedArchive, vaultKey);
-  await execute("mongorestore", ["--uri", target.getUri(), `--archive=${openedArchive}`, "--gzip", "--nsInclude", `${database}.*`, "--nsFrom", `${database}.*`, "--nsTo", `${encryptedDatabase}.*`], { env: childEnv, timeout: 60_000 });
+  await execute("mongorestore", ["--uri", target.getUri(encryptedDatabase), `--archive=${openedArchive}`, "--gzip", "--nsInclude", `${database}.*`, "--nsFrom", `${database}.*`, "--nsTo", `${encryptedDatabase}.*`], { env: childEnv, timeout: 60_000 });
   for (const collection of ["customers", "bookings"]) {
     assert.deepEqual(await targetClient.db(encryptedDatabase).collection(collection).find().sort({ _id: 1 }).toArray(), expected[collection]);
   }

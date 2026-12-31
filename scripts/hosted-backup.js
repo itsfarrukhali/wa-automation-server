@@ -9,18 +9,11 @@ import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve,dirname,basename } from 'node:path';
-import { encryptArchive,decryptArchive,encryptionKey,sha256,validateStorageConfig,validBackupKey,uploadVerified,pruneOwnedBackups } from '../src/utils/maintenance/backupVault.js';
+import { encryptArchive,decryptArchive,encryptionKey,sha256,validateStorageConfig,validateOperationsUri,validBackupKey,uploadVerified,pruneOwnedBackups } from '../src/utils/maintenance/backupVault.js';
 const execute=promisify(execFile);
 const sourceDb='zario_staging',targetDb='zario_staging_recovery';
 const config={approved:process.env.BACKUP_STORAGE_APPROVED,privateConfirmed:process.env.BACKUP_BUCKET_PRIVATE_CONFIRMED,endpoint:process.env.BACKUP_S3_ENDPOINT,bucket:process.env.BACKUP_BUCKET,prefix:'zario/staging/',retentionDays:Number(process.env.BACKUP_RETENTION_DAYS||14)};
 let directory,target;
-function requireUri(uri,database){
- if(!/^mongodb(?:\+srv)?:\/\//.test(uri||''))throw new Error('Explicit MongoDB operations URI is required');
- if(/(?:tlsInsecure|tlsAllowInvalidCertificates|tlsAllowInvalidHostnames)=true|sslValidate=false/i.test(uri))throw new Error('TLS verification may not be disabled');
- const selected=decodeURIComponent(uri.match(/^mongodb(?:\+srv)?:\/\/[^/]+\/([^?]*)/)?.[1]||'');
- if(selected&&selected!==database)throw new Error('Explicit database selection does not match the approved operations database');
- return uri;
-}
 async function tool(name,uri,args){
  const secretFile=join(directory,`${name}.yml`);await writeFile(secretFile,`uri: ${JSON.stringify(uri)}\n`,{mode:0o600});
  try{await execute(name,['--config',secretFile,'--quiet',...args],{timeout:15*60_000,maxBuffer:1024*1024});}
@@ -36,7 +29,7 @@ try{
  const archive=join(directory,'archive.gz'),encrypted=join(directory,'archive.zab');
  const mode=process.argv[2];
  if(mode==='backup'){
-  const uri=requireUri(process.env.BACKUP_SOURCE_URI,sourceDb);
+  const uri=validateOperationsUri(process.env.BACKUP_SOURCE_URI,sourceDb);
   await tool('mongodump',uri,['--db',sourceDb,`--archive=${archive}`,'--gzip']);
   await encryptArchive(archive,encrypted,key);await rm(archive);
   const objectKey=`${config.prefix}backup-${Date.now()}-${randomBytes(8).toString('hex')}.zab`;
@@ -46,7 +39,7 @@ try{
  }else if(mode==='recover'){
   if(process.env.RECOVERY_TARGET_APPROVED!=='true')throw new Error('Separate hosted recovery target must be explicitly approved');
   const objectKey=process.argv[3];if(!validBackupKey(objectKey))throw new Error('Explicit trusted backup object key is required');
-  const uri=requireUri(process.env.BACKUP_RECOVERY_URI,targetDb);
+  const uri=validateOperationsUri(process.env.BACKUP_RECOVERY_URI,targetDb);
   target=await new MongoClient(uri,{serverSelectionTimeoutMS:10_000}).connect();
   if((await target.db(targetDb).listCollections({}, {nameOnly:true}).toArray()).length)throw new Error('Recovery target must be empty; no drop/overwrite is permitted');
   const object=await client.send(new GetObjectCommand({Bucket:config.bucket,Key:objectKey}));

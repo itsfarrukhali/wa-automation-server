@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir,writeFile } from 'node:fs/promises';
+import { validateOperationsUri } from '../src/utils/maintenance/backupVault.js';
 const execute=promisify(execFile);
 const clients=[];
 async function snapshot(uri,database){
@@ -18,7 +19,8 @@ async function snapshot(uri,database){
  return result;
 }
 try{
- for(const key of ['BACKUP_SOURCE_URI','BACKUP_RECOVERY_URI'])if(!/^mongodb(?:\+srv)?:\/\//.test(process.env[key]||''))throw new Error('Missing restricted database access');
+ validateOperationsUri(process.env.BACKUP_SOURCE_URI,'zario_staging');
+ validateOperationsUri(process.env.BACKUP_RECOVERY_URI,'zario_staging_recovery');
  if(process.env.RECOVERY_TARGET_APPROVED!=='true'||process.env.BACKUP_STORAGE_APPROVED!=='true'||process.env.BACKUP_QUIESCENT_CONFIRMED!=='true')throw new Error('Approved storage, separate target and a quiescent staging window are required');
  const initialTarget=await snapshot(process.env.BACKUP_RECOVERY_URI,'zario_staging_recovery');
  if(Object.keys(initialTarget).length)throw new Error('Recovery target must be empty');
