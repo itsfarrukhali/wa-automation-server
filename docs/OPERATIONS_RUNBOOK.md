@@ -41,7 +41,7 @@ Render documents SIGTERM before forced termination and a default 30-second shutd
 
 ## Still required before pilot acceptance
 
-Durable hosted backup storage/retention and an approved separate hosted recovery target; external monitoring/alert delivery; representative idle cold-start measurement; and live WhatsApp/webhook/reconciliation acceptance. The existing local backup drill is useful evidence but does not replace hosted disaster recovery. See BACKUP_RESTORE_RUNBOOK.md.
+Durable hosted backup storage/retention and an approved separate hosted recovery target; representative idle cold-start measurement; and live WhatsApp/webhook/reconciliation acceptance. External GitHub Issues monitoring delivery is accepted: failure/recovery drills passed, real staging readiness/frontend checks passed, and hourly monitoring is enabled in [zario-status-monitor](https://github.com/itsfarrukhali/zario-status-monitor). Scheduled execution itself has not yet been observed, and email/SMS delivery is not claimed. See [OPERATIONAL_ACCEPTANCE.md](./OPERATIONAL_ACCEPTANCE.md) for run/incident evidence. The existing local backup drill is useful evidence but does not replace hosted disaster recovery. See BACKUP_RESTORE_RUNBOOK.md.
 
 ## Current regression evidence (2026-12-31)
 
