@@ -2,7 +2,7 @@
 
 Target: https://zario-staging-web-el8p.onrender.com
 
-Frontend session release `ece408f` is live on staging as Render deploy `dep-dcqm3sui0phs73c334gg` (2026-12-30). Backend runtime remains `1dd8306`; later backend commits add tests/QA helpers/documentation only. Production is unchanged.
+Frontend session release `ece408f` is live on staging as Render deploy `dep-dcqm3sui0phs73c334gg` (2026-12-30). Its original backend acceptance used `1dd8306`. The subsequent operational backend release is `97e7c4d`; see RELEASE_AUDIT for its deployment reference. Production is unchanged.
 
 ## Automated evidence (2026-12-30)
 
