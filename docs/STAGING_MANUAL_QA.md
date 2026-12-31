@@ -1,5 +1,7 @@
 # Staging manual acceptance
 
+For the current login/session release, use the focused [session acceptance checklist](./STAGING_AUTH_SESSION_QA.md). It records automated evidence separately from the seven pending user-run browser checks.
+
 Use the confirmed staging frontend URL, not the production app. Browser checks are performed by the project owner. Record the release commit, browser, time, result and a screenshot/error for each failure. An automatic Vercel preview is not proof of an isolated staging backend: its API origin must be checked first.
 
 ## Current Render setup step
