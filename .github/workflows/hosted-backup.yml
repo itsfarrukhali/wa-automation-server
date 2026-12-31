@@ -1,0 +1,43 @@
+name: Encrypted staging backup
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: encrypted-staging-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: vars.BACKUP_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: operations
+    env:
+      BACKUP_STORAGE_APPROVED: ${{ vars.BACKUP_STORAGE_APPROVED }}
+      BACKUP_BUCKET_PRIVATE_CONFIRMED: ${{ vars.BACKUP_BUCKET_PRIVATE_CONFIRMED }}
+      BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+      BACKUP_BUCKET: ${{ vars.BACKUP_BUCKET }}
+      BACKUP_REGION: ${{ vars.BACKUP_REGION }}
+      BACKUP_RETENTION_DAYS: '14'
+      BACKUP_SOURCE_URI: ${{ secrets.BACKUP_SOURCE_URI }}
+      BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_ACCESS_KEY_ID }}
+      BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_SECRET_ACCESS_KEY }}
+      BACKUP_ENCRYPTION_KEY_BASE64: ${{ secrets.BACKUP_ENCRYPTION_KEY_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --include=dev --no-audit --no-fund
+      - name: Install checksum-verified MongoDB Database Tools
+        run: |
+          curl --fail --location --retry 3 https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2404-x86_64-100.20.1.tgz --output "$RUNNER_TEMP/mongodb-tools.tgz"
+          printf '%s  %s\n' '20f43dcaa37f5a4841ac5a91da685a488a5ebbd81113c018e25a6b544cc350ea' "$RUNNER_TEMP/mongodb-tools.tgz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/mongodb-tools"
+          tar -xzf "$RUNNER_TEMP/mongodb-tools.tgz" -C "$RUNNER_TEMP/mongodb-tools" --strip-components=1
+          echo "$RUNNER_TEMP/mongodb-tools/bin" >> "$GITHUB_PATH"
+      - run: npm run backup:hosted
+      # No upload-artifact step: database archives must only go to approved private storage.
