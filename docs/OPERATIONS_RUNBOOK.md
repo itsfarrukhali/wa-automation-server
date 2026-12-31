@@ -1,5 +1,7 @@
 # Operational readiness and restart recovery
 
+The subsequent crash/replay and encrypted-backup preparation release is documented in [OPERATIONAL_ACCEPTANCE.md](./OPERATIONAL_ACCEPTANCE.md). Source `d15a8d8` is live as `dep-dcr50sjl550s73e58pa0`; it passed clean Node 22 CI (443 tests/25 suites and the real encrypted local recovery drill). Free plans and the disabled notification worker remain unchanged. The earlier graceful-shutdown evidence below is retained as historical evidence; it does not close the remaining external-access items.
+
 ## Release scope
 
 The accepted login/session browser checks are recorded separately in RELEASE_AUDIT. The next independent P0 task is server shutdown/restart handling and readiness verification. Live WhatsApp acceptance remains pending because no separate staging connection has been configured. Do not move the shared production/testing number just to pass this checklist.

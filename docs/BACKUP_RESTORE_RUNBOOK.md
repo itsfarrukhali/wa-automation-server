@@ -1,5 +1,7 @@
 # Backup and recovery verification
 
+For the gated encrypted off-host pipeline and the still-required approved storage/recovery access, see [OPERATIONAL_ACCEPTANCE.md](./OPERATIONAL_ACCEPTANCE.md). Actual hosted backup/recovery is not yet accepted. `.env.operations` is ignored and has a locally generated key; never upload that file or put backups in the public application repositories.
+
 `npm run test:backup-restore` performs a real recovery drill using two MongoMemoryServer processes on `127.0.0.1`. It does not load `.env`, accept a hosted database URI, or touch staging/production data. MongoDB Database Tools (`mongodump` and `mongorestore`) must be on PATH; alternatively set `MONGODB_TOOLS_BIN` to their directory.
 
 The drill creates synthetic customer and booking rows, exports the selected database, restores into the second disposable server with `--drop`, and compares BSON values and the unique phone index. An unrelated database sentinel must remain unchanged, and the backup must exclude unrelated databases. Both processes and the temporary dump are removed at the end. It verifies the application scripts and a local recovery procedure, not a hosted backup schedule or disaster-recovery time objective.
@@ -22,6 +24,7 @@ Run `npm run restore:mongo -- <backup-directory>`. Add `--drop` only when remova
 
 - Passed locally: 2 synthetic customers and 2 synthetic bookings recovered into a separate disposable MongoDB instance. ObjectId, Date, Decimal128 and the unique index were preserved. The stale target row was removed; an unrelated database was unchanged.
 - Passed regression tests: explicit backup database, restore namespace scope, and rejection of wildcard database names.
+- Passed additional safeguards: authenticated archive encryption, corrupted download rejection, scoped retention keeping the latest verified backup, and a real encrypted MongoDB archive restored into a separate disposable namespace with BSON values and the unique index preserved. Maintenance credentials now use temporary protected config files rather than process arguments; raw database-tool output is suppressed.
 - Pending: a durable backup of the actual staging deployment, restoration on approved hosted/disaster-recovery infrastructure, encryption/retention policy, and measured recovery objectives. No hosted restore or production backup was performed by this drill.
 
 References: [mongodump](https://www.mongodb.com/docs/database-tools/mongodump/), [mongorestore](https://www.mongodb.com/docs/database-tools/mongorestore/), [Render Free storage limitations](https://render.com/docs/free#local-files-lost-on-redeploy).
