@@ -74,4 +74,9 @@ describe("Deployed-version inbound media hotfix", () => {
     assert.equal(media.providerId, undefined); assert.equal(media.mimeType, "audio/ogg"); assert.equal(media.filename, "voice.ogg");
     assert.equal(inboundMedia({ type: "text", text: { body: "Hello" } }), undefined);
   });
+  it("forwards incoming quoted context immediately without forwarding unrelated context metadata", () => {
+    const event = buildMessageEventData({ _id: new mongoose.Types.ObjectId(), customerId: new mongoose.Types.ObjectId(), waMessageId: "wamid.new-reply", status: "delivered", context: { replyToWaMessageId: "wamid.original", forwardedFrom: "private-source" } });
+    assert.equal(event.message.canReply, true);
+    assert.deepEqual(event.message.context, { replyToMessageId: undefined, replyToWaMessageId: "wamid.original" });
+  });
 });
