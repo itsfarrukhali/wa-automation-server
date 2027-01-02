@@ -17,6 +17,7 @@ import {
   sendTemplateMessage,
   sendTextMessage,
   streamMessageEvents,
+  pinConversation,
 } from "../../../controllers/message.controller.js";
 import {
   analyticsValidator,
@@ -48,6 +49,7 @@ router.get("/analytics", analyticsValidator, validate, getMessageAnalytics);
 router.get("/events", streamMessageEvents);
 router.get("/inbox", inboxValidator, validate, getInbox);
 router.get("/conversations/assignees", requireOwner, listConversationAssignees);
+router.patch("/conversations/:customerId/pin", param("customerId").isMongoId(), body("pinned").isBoolean(), validate, pinConversation);
 router.get("/conversations/:customerId/notes", param("customerId").isMongoId(), query("before").optional().isMongoId(), validate, asyncHandler(async (req, res) => ApiResponseUtil.success(res, await Notes.listNotes(req.user.userId, req.params.customerId, req.query.before))));
 router.post("/conversations/:customerId/notes", param("customerId").isMongoId(), body("text").isString().trim().isLength({ min: 1, max: 4096 }), validate, asyncHandler(async (req, res) => ApiResponseUtil.created(res, { note: await Notes.addNote(req.user.userId, req.params.customerId, req.body.text) })));
 router.get(

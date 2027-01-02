@@ -4,6 +4,10 @@ import * as MessageService from "../services/message.service.js";
 import { getMyBusiness } from "../services/business.service.js";
 import { subscribeToBusinessEvents } from "../services/realtime.service.js";
 import * as ConversationService from "../services/conversation.service.js";
+import { setConversationPin } from "../services/inboxSearch.service.js";
+
+export const pinConversation = asyncHandler(async (req, res) =>
+  ApiResponseUtil.success(res, await setConversationPin(req.user.userId, req.params.customerId, req.body.pinned)));
 
 export const listConversationAssignees = asyncHandler(async (req, res) =>
   ApiResponseUtil.success(res, { assignees: await ConversationService.listAssignees(req.user.userId) }));

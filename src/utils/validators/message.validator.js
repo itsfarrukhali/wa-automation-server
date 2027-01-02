@@ -94,6 +94,8 @@ export const listMessagesValidator = [
 ];
 
 export const inboxValidator = [
+  query("page").optional().isInt({ min: 1, max: 100000 }),
+  query("searchScope").optional().isIn(["all", "contacts", "messages", "files"]),
   query("conversationStatus").optional().isIn(["all", "open", "pending", "resolved"]),
   query("assignment").optional().isIn(["all", "mine", "unassigned"]),
   query("limit")
@@ -114,6 +116,11 @@ export const inboxValidator = [
 export const conversationValidator = [
   param("customerId").isMongoId().withMessage("customerId must be valid"),
   query("before").optional().isISO8601().withMessage("Invalid before date"),
+  query("beforeId").optional().isMongoId(),
+  query("anchorId").optional().isMongoId(),
+  query("search").optional().isString().trim().isLength({ min: 1, max: 100 }),
+  query("dateFrom").optional().matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true }),
+  query("dateTo").optional().matches(/^\d{4}-\d{2}-\d{2}$/).isISO8601({ strict: true }),
   query("limit")
     .optional()
     .isInt({ min: 1, max: 100 })

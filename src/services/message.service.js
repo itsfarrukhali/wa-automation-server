@@ -1,10 +1,9 @@
 import mongoose from "mongoose";
-import { audienceFilter } from "./customerAudience.service.js";
+import { searchInbox, messageSearchFilter, conversationDateFilter } from "./inboxSearch.service.js";
 import Business from "../models/business/business.model.js";
 import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
 import Conversation from "../models/conversation.model.js";
-import User from "../models/user.model.js";
 import { getMyBusiness } from "./business.service.js";
 import { resolveWhatsAppMessagingCredentials } from "./whatsappCredentials.service.js";
 import { incrementTemplateUsageByName } from "./template.service.js";
@@ -307,84 +306,37 @@ export const listMessages = async (
   };
 };
 
-export const getInbox = async (
-  userId,
-  { limit = 50, status = "all", search, conversationStatus = "all", assignment = "all", labelId, segmentId } = {},
-) => {
-  const business = await getMyBusiness(userId);
-  const safeLimit = Number(limit);
-  const filter = { businessId: business._id };
-  if (labelId || segmentId) filter.customerId = { $in: await Customer.find({ businessId: business._id, deletedAt: null, status: { $ne: "deleted" }, ...await audienceFilter(business._id, { labelId, segmentId }) }).distinct("_id") };
-
-  if (search) {
-    filter.$text = { $search: search };
-  }
-
-  const match = {};
-  if (status === "unread") match.unreadCount = { $gt: 0 };
-  if (status === "needs_human") match.needsHuman = true;
-  if (conversationStatus !== "all") match["conversation.status"] = conversationStatus;
-  if (assignment === "mine") match["conversation.assignedTo"] = new mongoose.Types.ObjectId(userId);
-  if (assignment === "unassigned") match["conversation.assignedTo"] = null;
-
-  const [result] = await MessageLog.aggregate([
-    { $match: filter },
-    { $sort: { sentAt: -1, _id: -1 } },
-    { $group: {
-      _id: "$customerId",
-      lastMessage: { $first: "$$ROOT" },
-      unreadCount: { $sum: { $cond: [{ $and: [
-        { $eq: ["$direction", "in"] },
-        { $eq: [{ $size: { $filter: { input: { $ifNull: ["$readReceipts", []] }, as: "receipt", cond: { $eq: ["$$receipt.readerType", "staff"] } } } }, 0] },
-      ] }, 1, 0] } },
-    } },
-    { $lookup: { from: Customer.collection.name, localField: "_id", foreignField: "_id", as: "customer" } },
-    { $unwind: "$customer" },
-    { $lookup: { from: Conversation.collection.name, let: { customer: "$_id" }, pipeline: [
-      { $match: { $expr: { $and: [{ $eq: ["$businessId", business._id] }, { $eq: ["$customerId", "$$customer"] }] } } },
-      { $limit: 1 },
-    ], as: "conversation" } },
-    { $set: {
-      conversation: { $ifNull: [{ $first: "$conversation" }, { status: "open", assignedTo: null }] },
-      lastMessageAt: { $ifNull: ["$lastMessage.sentAt", "$lastMessage.createdAt"] },
-      needsHuman: { $and: [{ $eq: ["$lastMessage.direction", "in"] }, { $eq: ["$lastMessage.requiredHumanIntervention", true] }] },
-    } },
-    { $match: match },
-    { $sort: { lastMessageAt: -1, _id: -1 } },
-    { $facet: { total: [{ $count: "count" }], items: [
-      { $limit: safeLimit },
-      { $lookup: { from: User.collection.name, localField: "conversation.assignedTo", foreignField: "_id", as: "assignee" } },
-      { $set: { conversation: {
-        status: "$conversation.status",
-        assignedTo: { $cond: [{ $gt: [{ $size: "$assignee" }, 0] }, {
-          _id: { $first: "$assignee._id" }, name: { $first: "$assignee.name" }, role: { $first: "$assignee.role" },
-        }, null] },
-      } } },
-      { $project: {
-        customer: { _id: 1, name: 1, phone: 1, whatsappNumber: 1, waProfileName: 1, optedOut: 1, whatsappOptIn: 1 },
-        lastMessage: 1, lastMessageAt: 1, unreadCount: 1, needsHuman: 1,
-        conversation: 1,
-      } },
-    ] } },
-  ]);
-  return { conversations: result.items, total: result.total[0]?.count || 0 };
-};
+export const getInbox = searchInbox;
 
 export const getConversationThread = async (
   userId,
   customerId,
-  { before, limit = 50 } = {},
+  { before, beforeId, limit = 50, search, dateFrom, dateTo, anchorId } = {},
 ) => {
   ensureObjectId(customerId, "customer ID");
   const business = await getMyBusiness(userId);
-  const safeLimit = Number(limit);
+  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  let timezone = business.timezone || "Asia/Karachi";
+  try { new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { timezone = "UTC"; }
   const filter = {
     businessId: business._id,
     customerId,
+    ...messageSearchFilter(search),
+    ...conversationDateFilter({ dateFrom, dateTo }, timezone),
   };
 
+  if (beforeId && !before) throw new AppError("A message cursor requires its timestamp.", 422);
+
   if (before) {
-    filter.sentAt = { $lt: new Date(before) };
+    if (beforeId) {
+      ensureObjectId(beforeId, "message cursor");
+      filter.$and = [{ $or: [{ sentAt: { $lt: new Date(before) } }, { sentAt: new Date(before), _id: { $lt: new mongoose.Types.ObjectId(beforeId) } }] }];
+    } else filter.sentAt = { $lt: new Date(before) };
+  }
+  if (anchorId) {
+    ensureObjectId(anchorId, "message anchor");
+    if (before || search || dateFrom || dateTo) throw new AppError("Open a message anchor separately from search filters.", 422);
+    filter._id = anchorId;
   }
 
   const customerFilter = {
@@ -394,13 +346,13 @@ export const getConversationThread = async (
     deletedAt: null,
   };
   const windowOpenedAt = new Date(Date.now() - CUSTOMER_SERVICE_WINDOW_MS);
-  const [customer, messages, recentInbound, conversation] = await Promise.all([
+  const [customer, results, recentInbound, conversation, totalMatched] = await Promise.all([
     Customer.findOne(customerFilter).select(
       "name phone whatsappNumber waProfileName optedOut whatsappOptIn whatsappOptInAt whatsappOptInSource",
     ),
     MessageLog.find(filter)
       .sort({ sentAt: -1, _id: -1 })
-      .limit(safeLimit)
+      .limit(safeLimit + 1)
       .populate(
         "customerId",
         "name phone whatsappNumber waProfileName optedOut whatsappOptIn",
@@ -413,9 +365,12 @@ export const getConversationThread = async (
       sentAt: { $gte: windowOpenedAt },
     }),
     Conversation.findOne({ businessId: business._id, customerId }).select("status assignedTo").populate("assignedTo", "name role").lean(),
+    MessageLog.countDocuments({ businessId: business._id, customerId, ...messageSearchFilter(search), ...conversationDateFilter({ dateFrom, dateTo }, timezone), ...(anchorId ? { _id: anchorId } : {}) }),
   ]);
 
   if (!customer) throw new AppError("Customer not found", 404);
+  if (anchorId && !results.length) throw new AppError("Message not found", 404);
+  const messages = results.slice(0, safeLimit);
 
   return {
     customerId,
@@ -423,7 +378,11 @@ export const getConversationThread = async (
     customerServiceWindowOpen: Boolean(recentInbound),
     conversation: conversation || { status: "open", assignedTo: null },
     messages,
+    searchTimezone: timezone,
+    totalMatched,
+    hasMore: results.length > safeLimit,
     nextBefore: messages.at(-1)?.sentAt || null,
+    nextBeforeId: messages.at(-1)?._id || null,
   };
 };
 
