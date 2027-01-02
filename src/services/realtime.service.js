@@ -18,6 +18,7 @@ export const buildMessageEventData = (message, extra = {}) => {
       direction: source?.direction,
       contentType: source?.contentType,
       content: source?.content,
+      media: source?.media ? { type: source.media.type, mimeType: source.media.mimeType, filename: source.media.filename, size: source.media.size, voice: source.media.voice } : undefined,
       status: source?.status,
       type: source?.type,
       waCustomerPhone: source?.waCustomerPhone,

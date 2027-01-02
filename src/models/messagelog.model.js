@@ -17,6 +17,9 @@ const mediaSchema = new mongoose.Schema(
       required: true,
     },
     url: String, // WhatsApp media URL (expires)
+    providerId: String,
+    sha256: String,
+    voice: { type: Boolean, default: false },
     mimeType: String,
     filename: String,
     size: Number, // bytes
@@ -364,6 +367,7 @@ const messageLogSchema = new mongoose.Schema(
         delete ret.pricing;
         delete ret.aiMetadata;
         delete ret.statusHistory;
+          if (ret.media) { delete ret.media.providerId; delete ret.media.sha256; delete ret.media.url; }
         return ret;
       },
     },

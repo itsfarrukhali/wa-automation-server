@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import Business from "../models/business/business.model.js";
 import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
+import { inboundMedia } from "../utils/whatsapp/inboundMedia.utils.js";
 import { env } from "../lib/env.js";
 import { processInboundAutomations } from "./automation.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
@@ -201,6 +202,19 @@ const processInboundMessage = async ({ business, value, message }) => {
 
   const existing = await MessageLog.findOne({ waMessageId: message.id });
   if (existing) {
+    if (String(existing.businessId) !== String(business._id)) throw new AppError("Inbound message belongs to a different business", 409);
+    const media = inboundMedia(message);
+    // A genuine provider replay can repair an older placeholder. Never invent
+    // missing media IDs or repeat automation/customer-interaction side effects.
+    if (media?.providerId && !existing.media?.providerId) {
+      await MessageLog.updateOne(
+        { _id: existing._id, businessId: business._id, "media.providerId": { $in: [null, ""] } },
+        { $set: { media, contentType: "media" } },
+      );
+      existing.media = media;
+      existing.contentType = "media";
+      publishBusinessEvent(business._id, "message.updated", buildMessageEventData(existing, { action: "recovered_media" }));
+    }
     await recordWebhookEvent(business._id, "inbound_duplicate", {
       waMessageId: message.id,
       from: message.from,
@@ -226,6 +240,7 @@ const processInboundMessage = async ({ business, value, message }) => {
       type: message.context ? "inbound_reply" : "inbound",
       direction: "in",
       contentType: contentTypeForInbound(message.type),
+      media: inboundMedia(message),
       content,
       status: "delivered",
       waMessageId: message.id,
