@@ -1,6 +1,6 @@
 # Zario requested inbox launch scope
 
-Status: batches 1–2 (search/pins) are implemented with automated checks; see [INBOX_SEARCH_QA.md](./INBOX_SEARCH_QA.md). Batches 3–6 remain planned, not completed. This is the owner's new explicit request after frozen operational acceptance; previously accepted P0 tasks stay accepted. Email and real WhatsApp are still the two deferred P0 acceptances. No paid resource, browser interaction, deployment, account setup or customer message is authorized merely by this document.
+Status: batches 1–2 (search/pins) are implemented with automated checks; see [INBOX_SEARCH_QA.md](./INBOX_SEARCH_QA.md). Batch 3 media implementation and verification are documented in [INBOX_MEDIA_QA.md](./INBOX_MEDIA_QA.md); live provider/manual acceptance stays in batch 6. Batches 4–6 remain planned. This is the owner's new explicit request after frozen operational acceptance; previously accepted P0 tasks stay accepted. Email and real WhatsApp are still the two deferred P0 acceptances. No paid resource, browser interaction, deployment, account setup or customer message is authorized merely by this document.
 
 ## Deadline and delivery order
 
@@ -15,7 +15,7 @@ The owner's deadline is the next day. Deliver in the six batches below, test eac
 | 5 | Desktop right-click/mobile long-press menu, Copy, Copy Message Link, Delete and reactions | Accessible menu button as well as gestures; copy text/link; authenticated internal message deep link; personal Zario hide with confirmation; Meta-backed reaction add/change/remove and incoming reaction updates |
 | 6 | Live provider acceptance and release checks | Email activation/reset link in a real inbox; Meta test-recipient send/receive/receipts/image/file/voice/reply/reaction/opt-out; offline/failure/retry handling; clean Node 22 checks and owner manual UI acceptance |
 
-## Current code findings
+## Baseline findings before batches 1–3
 
 - `message.service.js` inbox search uses `$text` on message content before grouping. It does not search customer name/phone and can replace the latest-message preview with an older matching message. Match search results separately from the latest-message/unread aggregation.
 - Inbox rows already sort by last message time; five-second fallback polling and realtime event handling already exist. Verify/reuse this flow rather than adding a new realtime system.

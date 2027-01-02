@@ -4,6 +4,7 @@ import * as Notes from "../../../services/conversationNote.service.js";
 import * as Macros from "../../../services/macro.service.js";
 import { asyncHandler } from "../../../utils/helpers/errorHandler.utils.js";
 import ApiResponseUtil from "../../../utils/helpers/apiResponse.utils.js";
+import { mediaRequestSlot, parseMessageUpload } from "../../../middlewares/messageUpload.middleware.js";
 import {
   getConversationThread,
   listConversationAssignees,
@@ -18,6 +19,8 @@ import {
   sendTextMessage,
   streamMessageEvents,
   pinConversation,
+  sendMediaMessage,
+  getMessageMedia,
 } from "../../../controllers/message.controller.js";
 import {
   analyticsValidator,
@@ -75,6 +78,8 @@ router.patch(
 router.get("/", listMessagesValidator, validate, listMessages);
 router.post("/text", sendTextValidator, validate, sendTextMessage);
 router.post("/template", sendTemplateValidator, validate, sendTemplateMessage);
+router.post("/media", mediaRequestSlot, parseMessageUpload, body("customerId").isMongoId(), body("caption").optional().isString().isLength({ max: 1024 }), validate, sendMediaMessage);
+router.get("/:messageId/media", messageIdValidator, validate, mediaRequestSlot, getMessageMedia);
 router.get("/:messageId", messageIdValidator, validate, getMessage);
 router.patch("/:messageId/read", messageIdValidator, validate, markMessageRead);
 

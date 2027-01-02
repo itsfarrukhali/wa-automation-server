@@ -9,6 +9,30 @@ import { setConversationPin } from "../services/inboxSearch.service.js";
 export const pinConversation = asyncHandler(async (req, res) =>
   ApiResponseUtil.success(res, await setConversationPin(req.user.userId, req.params.customerId, req.body.pinned)));
 
+export const sendMediaMessage = asyncHandler(async (req, res) => {
+  res.locals.mediaWorking = true;
+  try {
+    const message = await MessageService.sendMediaMessage(req.user.userId, req.body, req.file);
+    return ApiResponseUtil.created(res, { message }, "WhatsApp attachment sent");
+  } finally {
+    res.locals.mediaWorking = false;
+    if (res.destroyed || !res.headersSent) req.releaseMediaSlot?.();
+  }
+});
+
+export const getMessageMedia = asyncHandler(async (req, res) => {
+  res.locals.mediaWorking = true;
+  try {
+    const media = await MessageService.getMessageMedia(req.user.userId, req.params.messageId);
+    const filename = encodeURIComponent(media.filename).replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16)}`);
+    res.set({ "Content-Type": media.mimeType, "Content-Length": String(media.buffer.length), "Content-Disposition": `${media.type === "document" ? "attachment" : "inline"}; filename="attachment"; filename*=UTF-8''${filename}`, "Cache-Control": "private, no-store", "Content-Security-Policy": "sandbox; default-src 'none'" });
+    return res.send(media.buffer);
+  } finally {
+    res.locals.mediaWorking = false;
+    if (res.destroyed || !res.headersSent) req.releaseMediaSlot?.();
+  }
+});
+
 export const listConversationAssignees = asyncHandler(async (req, res) =>
   ApiResponseUtil.success(res, { assignees: await ConversationService.listAssignees(req.user.userId) }));
 

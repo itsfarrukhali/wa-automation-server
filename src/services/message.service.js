@@ -4,6 +4,8 @@ import Business from "../models/business/business.model.js";
 import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
 import Conversation from "../models/conversation.model.js";
+import { inspectMedia } from "../utils/whatsapp/mediaPolicy.utils.js";
+import { uploadWhatsAppMedia, downloadWhatsAppMedia } from "../utils/whatsapp/mediaHandler.utils.js";
 import { getMyBusiness } from "./business.service.js";
 import { resolveWhatsAppMessagingCredentials } from "./whatsappCredentials.service.js";
 import { incrementTemplateUsageByName } from "./template.service.js";
@@ -51,7 +53,7 @@ const getCustomerForBusiness = async (businessId, customerId) => {
   });
 
   if (!customer) throw new AppError("Customer not found", 404);
-  if (!customer.whatsappOptIn) {
+  if (!customer.whatsappOptIn || customer.optedOut) {
     throw new AppError("Customer has not opted in to WhatsApp messages.", 403);
   }
 
@@ -264,6 +266,43 @@ export const sendTemplateMessage = async (userId, data) => {
     );
     throw error;
   }
+};
+
+export const sendMediaMessage = async (userId, data, file) => {
+  const business = await getBusinessWithSecrets(userId);
+  assertCanSendMessage(business);
+  const customer = await getCustomerForBusiness(business._id, data.customerId);
+  await assertCustomerServiceWindowOpen(business._id, customer._id);
+  const caption = String(data.caption || "").trim();
+  if (caption.length > 1024) throw new AppError("Attachment captions cannot exceed 1024 characters.", 422);
+  const media = await inspectMedia(file?.buffer, { mimeType: file?.mimetype, filename: file?.originalname });
+  if (media.type === "audio" && caption) throw new AppError("Audio attachments do not support captions. Send the text separately.", 422);
+  const credentials = resolveWhatsAppMessagingCredentials(business);
+  const message = await createPendingOutboundLog({ business, customer, userId, type: "manual", contentType: "media", content: caption });
+  message.media = media;
+  await message.save();
+  try {
+    message.media.providerId = await uploadWhatsAppMedia({ ...credentials, buffer: file.buffer, media });
+    await message.save();
+    const attachment = { id: message.media.providerId, ...(media.type === "document" ? { filename: media.filename } : {}), ...(caption ? { caption } : {}) };
+    const response = await sendWhatsAppMessage({ ...credentials, payload: { messaging_product: "whatsapp", recipient_type: "individual", to: normalizeWhatsAppPhone(customer.whatsappNumber || customer.phone), type: media.type, [media.type]: attachment } });
+    if (!response?.messages?.[0]?.id) throw new AppError("WhatsApp did not confirm this attachment message. Check the conversation before retrying.", 502);
+    await markOutboundSent(message, response);
+    publishBusinessEvent(business._id, "message.updated", buildMessageEventData(message));
+    return message;
+  } catch (error) {
+    await markOutboundFailed(message, error);
+    publishBusinessEvent(business._id, "message.updated", buildMessageEventData(message));
+    throw error;
+  }
+};
+
+export const getMessageMedia = async (userId, messageId) => {
+  ensureObjectId(messageId, "message ID");
+  const business = await getBusinessWithSecrets(userId);
+  const message = await MessageLog.findOne({ _id: messageId, businessId: business._id, contentType: "media" });
+  if (!message || !await Customer.exists({ _id: message.customerId, businessId: business._id, deletedAt: null, status: { $ne: "deleted" } })) throw new AppError("Message not found", 404);
+  return downloadWhatsAppMedia({ ...resolveWhatsAppMessagingCredentials(business), media: message.media });
 };
 
 export const listMessages = async (

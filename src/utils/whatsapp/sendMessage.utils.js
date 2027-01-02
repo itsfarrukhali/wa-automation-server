@@ -3,6 +3,7 @@ import { AppError } from "../helpers/errorHandler.utils.js";
 import { redactSecretsFromText } from "../security/redactSecrets.utils.js";
 
 let fetchImplementation = (...args) => globalThis.fetch(...args);
+export const whatsappFetch = (...args) => fetchImplementation(...args);
 
 export const setWhatsAppFetchImplementation = (implementation) => {
   fetchImplementation =

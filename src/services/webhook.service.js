@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import Business from "../models/business/business.model.js";
 import Customer from "../models/customer.model.js";
 import MessageLog from "../models/messagelog.model.js";
+import { inboundMedia } from "../utils/whatsapp/mediaPolicy.utils.js";
 import { env } from "../lib/env.js";
 import { processInboundAutomations } from "./automation.service.js";
 import { reopenResolvedConversation } from "./conversation.service.js";
@@ -253,6 +254,7 @@ const processInboundMessage = async ({ business, value, message }) => {
       type: message.context ? "inbound_reply" : "inbound",
       direction: "in",
       contentType: contentTypeForInbound(message.type),
+      media: inboundMedia(message),
       content,
       status: "delivered",
       waMessageId: message.id,
