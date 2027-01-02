@@ -1,6 +1,6 @@
 # Zario requested inbox launch scope
 
-Status: batches 1–2 (search/pins) are implemented with automated checks; see [INBOX_SEARCH_QA.md](./INBOX_SEARCH_QA.md). Batch 3 media implementation and verification are documented in [INBOX_MEDIA_QA.md](./INBOX_MEDIA_QA.md); live provider/manual acceptance stays in batch 6. Batches 4–6 remain planned. This is the owner's new explicit request after frozen operational acceptance; previously accepted P0 tasks stay accepted. Email and real WhatsApp are still the two deferred P0 acceptances. No paid resource, browser interaction, deployment, account setup or customer message is authorized merely by this document.
+Status: batches 1–2 (search/pins) are implemented with automated checks; see [INBOX_SEARCH_QA.md](./INBOX_SEARCH_QA.md). Batch 3 media is implemented and owner-accepted after the hosted callback/PDF fixes ([incident evidence](./INCOMING_MEDIA_INCIDENT.md)). Batch 4 quoted replies are implemented with automated checks and owner-confirmed outgoing WhatsApp quoting ([INBOX_REPLY_QA.md](./INBOX_REPLY_QA.md)). Batches 5–6 remain planned; final staging/provider acceptance is not replaced by the local pilot tests. This is the owner's new explicit request after frozen operational acceptance; previously accepted P0 tasks stay accepted. Formal email and WhatsApp release acceptances remain deferred until their existing checklist is satisfied. No paid resource, browser interaction, deployment, account setup or customer message is authorized merely by this document.
 
 ## Deadline and delivery order
 

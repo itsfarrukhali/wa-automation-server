@@ -34,11 +34,12 @@ export const toE164PakistanPhone = (phone) => {
   return normalized ? `+${normalized}` : "";
 };
 
-export const buildTextPayload = ({ to, text, previewUrl = false }) => ({
+export const buildTextPayload = ({ to, text, previewUrl = false, replyToWaMessageId }) => ({
   messaging_product: "whatsapp",
   recipient_type: "individual",
   to: normalizeWhatsAppPhone(to),
   type: "text",
+  ...(replyToWaMessageId ? { context: { message_id: replyToWaMessageId } } : {}),
   text: {
     preview_url: Boolean(previewUrl),
     body: text,

@@ -43,6 +43,7 @@ export const validate = (req, res, next) => {
 };
 
 export const sendTextValidator = [
+  body("replyToMessageId").optional().isMongoId().withMessage("replyToMessageId must be valid"),
   body("customerId").isMongoId().withMessage("customerId must be valid"),
   body("text")
     .trim()

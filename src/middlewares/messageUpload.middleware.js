@@ -2,7 +2,7 @@ import multer from "multer";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
 import { MAX_UPLOAD_BYTES } from "../utils/whatsapp/mediaPolicy.utils.js";
 
-const parse = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 2, parts: 3, fieldSize: 4096, fieldNameSize: 100 } }).single("file");
+const parse = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 3, parts: 4, fieldSize: 4096, fieldNameSize: 100 } }).single("file");
 const inFlight = new Map();
 let total = 0;
 // Hold the bounded memory slot through upload/send or private download completion.
@@ -22,7 +22,7 @@ export function mediaRequestSlot(req, res, next) {
 export function parseMessageUpload(req, res, next) {
   if (!req.is("multipart/form-data")) return next(new AppError("Send the attachment as multipart/form-data.", 415));
   parse(req, res, error => {
-    if (error) return next(new AppError(error.code === "LIMIT_FILE_SIZE" ? "Attachments cannot exceed 8 MB." : "Upload one file with customerId and an optional caption.", error.code === "LIMIT_FILE_SIZE" ? 413 : 422));
+    if (error) return next(new AppError(error.code === "LIMIT_FILE_SIZE" ? "Attachments cannot exceed 8 MB." : "Upload one file with customerId, optional caption and reply target.", error.code === "LIMIT_FILE_SIZE" ? 413 : 422));
     if (!req.file) return next(new AppError("Choose a file to attach.", 422));
     next();
   });

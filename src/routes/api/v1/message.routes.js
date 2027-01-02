@@ -78,7 +78,7 @@ router.patch(
 router.get("/", listMessagesValidator, validate, listMessages);
 router.post("/text", sendTextValidator, validate, sendTextMessage);
 router.post("/template", sendTemplateValidator, validate, sendTemplateMessage);
-router.post("/media", mediaRequestSlot, parseMessageUpload, body("customerId").isMongoId(), body("caption").optional().isString().isLength({ max: 1024 }), validate, sendMediaMessage);
+router.post("/media", mediaRequestSlot, parseMessageUpload, body("customerId").isMongoId(), body("caption").optional().isString().isLength({ max: 1024 }), body("replyToMessageId").optional().isMongoId(), validate, sendMediaMessage);
 router.get("/:messageId/media", messageIdValidator, validate, mediaRequestSlot, getMessageMedia);
 router.get("/:messageId", messageIdValidator, validate, getMessage);
 router.patch("/:messageId/read", messageIdValidator, validate, markMessageRead);

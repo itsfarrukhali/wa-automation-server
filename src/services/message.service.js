@@ -7,6 +7,7 @@ import Conversation from "../models/conversation.model.js";
 import { inspectMedia } from "../utils/whatsapp/mediaPolicy.utils.js";
 import { uploadWhatsAppMedia, downloadWhatsAppMedia } from "../utils/whatsapp/mediaHandler.utils.js";
 import { getMyBusiness } from "./business.service.js";
+import { resolveReplyContext, attachReplyPreviews } from "./messageReply.service.js";
 import { resolveWhatsAppMessagingCredentials } from "./whatsappCredentials.service.js";
 import { incrementTemplateUsageByName } from "./template.service.js";
 import { AppError } from "../utils/helpers/errorHandler.utils.js";
@@ -114,6 +115,7 @@ const createPendingOutboundLog = async ({
   contentType,
   content,
   template,
+  context,
 }) => {
   return MessageLog.create({
     businessId: business._id,
@@ -124,6 +126,7 @@ const createPendingOutboundLog = async ({
     contentType,
     content,
     template,
+    context,
     status: "pending",
     isAutomated: type !== "manual",
     waBusinessPhone: business.whatsapp?.displayPhoneNumber,
@@ -164,6 +167,8 @@ export const sendTextMessage = async (userId, data) => {
 
   await assertCustomerServiceWindowOpen(business._id, customer._id);
 
+  const context = await resolveReplyContext(business._id, customer._id, data.replyToMessageId);
+
   const message = await createPendingOutboundLog({
     business,
     customer,
@@ -171,6 +176,7 @@ export const sendTextMessage = async (userId, data) => {
     type: data.type || "manual",
     contentType: "text",
     content: text,
+    context,
   });
 
   try {
@@ -180,8 +186,10 @@ export const sendTextMessage = async (userId, data) => {
         to: recipient,
         text,
         previewUrl: data.previewUrl,
+        replyToWaMessageId: context?.replyToWaMessageId,
       }),
     });
+    if (context && !response?.messages?.[0]?.id) throw new AppError("WhatsApp did not confirm this quoted reply. Check the conversation before retrying.", 502);
     await markOutboundSent(message, response);
     publishBusinessEvent(
       business._id,
@@ -201,6 +209,7 @@ export const sendTextMessage = async (userId, data) => {
 };
 
 export const sendTemplateMessage = async (userId, data) => {
+  if (data.replyToMessageId !== undefined) throw new AppError("Quoted replies use text or attachments inside the customer service window.", 422);
   const business = await getBusinessWithSecrets(userId);
   assertCanSendMessage(business);
 
@@ -278,14 +287,15 @@ export const sendMediaMessage = async (userId, data, file) => {
   const media = await inspectMedia(file?.buffer, { mimeType: file?.mimetype, filename: file?.originalname });
   if (media.type === "audio" && caption) throw new AppError("Audio attachments do not support captions. Send the text separately.", 422);
   const credentials = resolveWhatsAppMessagingCredentials(business);
-  const message = await createPendingOutboundLog({ business, customer, userId, type: "manual", contentType: "media", content: caption });
+  const context = await resolveReplyContext(business._id, customer._id, data.replyToMessageId);
+  const message = await createPendingOutboundLog({ business, customer, userId, type: "manual", contentType: "media", content: caption, context });
   message.media = media;
   await message.save();
   try {
     message.media.providerId = await uploadWhatsAppMedia({ ...credentials, buffer: file.buffer, media });
     await message.save();
     const attachment = { id: message.media.providerId, ...(media.type === "document" ? { filename: media.filename } : {}), ...(caption ? { caption } : {}) };
-    const response = await sendWhatsAppMessage({ ...credentials, payload: { messaging_product: "whatsapp", recipient_type: "individual", to: normalizeWhatsAppPhone(customer.whatsappNumber || customer.phone), type: media.type, [media.type]: attachment } });
+    const response = await sendWhatsAppMessage({ ...credentials, payload: { messaging_product: "whatsapp", recipient_type: "individual", to: normalizeWhatsAppPhone(customer.whatsappNumber || customer.phone), type: media.type, [media.type]: attachment, ...(context ? { context: { message_id: context.replyToWaMessageId } } : {}) } });
     if (!response?.messages?.[0]?.id) throw new AppError("WhatsApp did not confirm this attachment message. Check the conversation before retrying.", 502);
     await markOutboundSent(message, response);
     publishBusinessEvent(business._id, "message.updated", buildMessageEventData(message));
@@ -416,7 +426,7 @@ export const getConversationThread = async (
     customer,
     customerServiceWindowOpen: Boolean(recentInbound),
     conversation: conversation || { status: "open", assignedTo: null },
-    messages,
+    messages: await attachReplyPreviews(messages, business._id, customerId),
     searchTimezone: timezone,
     totalMatched,
     hasMore: results.length > safeLimit,
