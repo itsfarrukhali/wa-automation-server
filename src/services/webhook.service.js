@@ -225,6 +225,16 @@ const processInboundMessage = async ({ business, value, message }) => {
   const existing = await MessageLog.findOne({ waMessageId: message.id });
   if (existing) {
     if (String(existing.businessId) !== String(business._id)) throw new AppError("Inbound message belongs to a different business", 409);
+    const media = inboundMedia(message);
+    if (media?.providerId && !existing.media?.providerId) {
+      await MessageLog.updateOne(
+        { _id: existing._id, businessId: business._id, "media.providerId": { $in: [null, ""] } },
+        { $set: { media, contentType: "media" } },
+      );
+      existing.media = media;
+      existing.contentType = "media";
+      publishBusinessEvent(business._id, "message.updated", buildMessageEventData(existing, { action: "recovered_media" }));
+    }
     if (existing.inboundEffectsPending === true) {
       await recoverInboundEffects({ business, customer, log: existing });
       return { action: "recovered_inbound", messageId: existing._id };
