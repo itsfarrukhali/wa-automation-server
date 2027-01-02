@@ -46,4 +46,6 @@ No file is published or written to ephemeral hosting disk. Blob URLs stay out of
 
 ## Completion evidence
 
-Local Node 22.24.0: **27/27 backend suites, 467 tests passed**, including 13 media integration/security cases. Frontend **22 unit/session/inbox tests passed**, typecheck passed, lint had **0 errors and the two existing unrelated warnings**, isolated production build passed, and **12/12 HTTP smoke tests passed** (including full-size multipart/binary proxy checks). The user's running development build was not replaced. Clean hosted CI evidence will be recorded after the release-branch checks finish. Live Meta and manual playback remain deferred, as above.
+Local Node 22.24.0: **27/27 backend suites, 467 tests passed**, including 13 media integration/security cases. Frontend **22 unit/session/inbox tests passed**, typecheck passed, lint had **0 errors and the two existing unrelated warnings**, isolated production build passed, and **12/12 HTTP smoke tests passed** (including full-size multipart/binary proxy checks). The user's running development build was not replaced.
+
+Clean Node 22 GitHub CI also passed for the exact implementation commits: backend `523bd67` ([Backend QA run](https://github.com/itsfarrukhali/wa-automation-server/actions/runs/53296620929)), frontend `51604fe` ([Frontend QA run](https://github.com/itsfarrukhali/wa-automation-client/actions/runs/53296637582)). Both changes are on `release/node22-qa`; this task did not deploy staging or production. Live Meta and manual playback remain deferred, as above.
